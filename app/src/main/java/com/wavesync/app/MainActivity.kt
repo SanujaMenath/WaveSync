@@ -1,169 +1,207 @@
-
 package com.wavesync.app
 
-import android.net.Uri
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import com.wavesync.app.audio.AudioFilePicker
+import com.wavesync.app.audio.PlaybackState
+import com.wavesync.app.data.playlist.PlaylistRepository
+import com.wavesync.app.service.WaveSyncDeckManager
+import com.wavesync.app.service.WaveSyncPlaybackService
+import com.wavesync.app.ui.WaveSyncApp
 import com.wavesync.app.ui.theme.WaveSyncTheme
-import com.wavesync.app.audio.AudioDecoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    companion object {
-        init {
-            System.loadLibrary("wavesync")
-        }
-    }
-
     external fun stringFromJNI(): String
-    external fun startAudioEngine(): Boolean
-    external fun stopAudioEngine()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The console always uses a dark palette, so force light system-bar icons
+        // over the edge-to-edge dark background on every Android version.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         super.onCreate(savedInstanceState)
+
+        WaveSyncDeckManager.ensureInitialized()
+        val deckA = WaveSyncDeckManager.deckA
+        val deckB = WaveSyncDeckManager.deckB
+        val recorder = WaveSyncDeckManager.mixRecorder
+        val playlistRepository = PlaylistRepository(applicationContext)
 
         setContent {
             WaveSyncTheme {
-                var status by remember {
-                    mutableStateOf("No song selected")
+                var limiterActive by remember { mutableStateOf(false) }
+
+                val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Manifest.permission.READ_MEDIA_AUDIO
+                } else {
+                    Manifest.permission.READ_EXTERNAL_STORAGE
                 }
 
-                var selectedSong by remember {
-                    mutableStateOf<Uri?>(null)
-                }
-
-                val filePicker = rememberLauncherForActivityResult(
-                    contract = AudioFilePicker()
-                ) { uri ->
-                    if (uri != null) {
-                        selectedSong = uri
-                        contentResolver.takePersistableUriPermission(
-                            uri,
-                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-
-                        status = getFileName(uri)
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = stringFromJNI(),
-                        style = MaterialTheme.typography.titleLarge
+                var hasAudioPermission by remember {
+                    mutableStateOf(
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            audioPermission
+                        ) == PackageManager.PERMISSION_GRANTED
                     )
+                }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { results ->
+                    hasAudioPermission = results[audioPermission] == true ||
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            audioPermission
+                        ) == PackageManager.PERMISSION_GRANTED
+                }
 
-                    Button(onClick = {
-                        filePicker.launch(Unit)
-                    }) {
-                        Text("Select Song")
-                    }
+                var hasLegacyWritePermission by remember {
+                    mutableStateOf(
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                            ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.WRITE_EXTERNAL_STORAGE
+                            ) == PackageManager.PERMISSION_GRANTED
+                    )
+                }
 
-                    Button(
-                        onClick = {
-                            val uri = selectedSong
-
-                            if (uri == null) {
-                                status = "Please select a song first"
-                            } else {
-                                status = "Decoding audio..."
-
-                                Thread {
-                                    val decoder = AudioDecoder()
-
-                                    try {
-                                        val prepared = decoder.prepare(this@MainActivity, uri)
-
-                                        if (prepared) {
-                                            val info = decoder.getAudioInfo()
-                                            val samples = decoder.decodeNextChunk()
-
-                                            runOnUiThread {
-                                                status = if (samples != null) {
-                                                    "$info\nDecoded PCM samples: ${samples.size}"
-                                                } else {
-                                                    "$info\nNo PCM samples received"
-                                                }
-                                            }
-                                        } else {
-                                            runOnUiThread {
-                                                status = "Failed to prepare decoder"
-                                            }
-                                        }
-                                    } catch (e: Exception) {
-                                        runOnUiThread {
-                                            status = "Decoding error: ${e.message}"
-                                        }
-                                    } finally {
-                                        decoder.release()
-                                    }
-                                }.start()
-                            }
-                        }
-                    ) {
-                        Text("Test Audio Decoding")
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(text = status)
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    Button(
-                        onClick = {
-                            status = if (startAudioEngine()) {
-                                "Test audio engine running"
-                            } else {
-                                "Failed to start audio engine"
-                            }
-                        }
-                    ) {
-                        Text("Start Audio Engine")
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    OutlinedButton(onClick = {
-                        stopAudioEngine()
-                        status = "Audio engine stopped"
-                    }) {
-                        Text("Stop Audio Engine")
+                val writePermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasLegacyWritePermission = granted
+                    if (granted) {
+                        WaveSyncDeckManager.startRecording(this@MainActivity)
                     }
                 }
-            }
-        }
-    }
 
-    private fun getFileName(uri: Uri): String {
-        var name = "Unknown file"
-
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (index >= 0) {
-                    name = cursor.getString(index)
+                val startRecording: () -> Unit = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                        hasLegacyWritePermission
+                    ) {
+                        WaveSyncDeckManager.startRecording(this@MainActivity)
+                    } else {
+                        writePermissionLauncher.launch(
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        )
+                    }
                 }
+
+                val playlists by playlistRepository.observePlaylists()
+                    .collectAsState(initial = emptyList())
+
+                // Keep deck position/state polling off the UI thread's blocking paths.
+                LaunchedEffect(deckA.playbackState) {
+                    while (deckA.playbackState == PlaybackState.PLAYING) {
+                        deckA.pollPlaybackState()
+                        delay(100)
+                    }
+                    WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
+                }
+
+                LaunchedEffect(deckB.playbackState) {
+                    while (deckB.playbackState == PlaybackState.PLAYING) {
+                        deckB.pollPlaybackState()
+                        delay(100)
+                    }
+                    WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
+                }
+
+                // Drain the native mixed-output tap and run the FFT/band
+                // analysis on a background dispatcher at ~30 Hz. Only the
+                // resulting small frame is published to Compose state.
+                LaunchedEffect(Unit) {
+                    val spectrumState = WaveSyncDeckManager.masterSpectrumState
+                    while (isActive) {
+                        val active = deckA.playbackState == PlaybackState.PLAYING ||
+                            deckB.playbackState == PlaybackState.PLAYING
+                        val (frame, limiter) = withContext(Dispatchers.Default) {
+                            val spectrum = WaveSyncDeckManager.sampleMasterSpectrum(active)
+                            val limited = deckA.isMasterLimiterActive()
+                            spectrum to limited
+                        }
+                        spectrumState.update(frame)
+                        limiterActive = limiter
+                        delay(33L)
+                    }
+                }
+
+                val pickerA = rememberLauncherForActivityResult(AudioFilePicker()) { uri ->
+                    if (uri != null) {
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) {
+                        }
+                        deckA.selectTrack(this@MainActivity, uri)
+                        WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
+                    }
+                }
+
+                val pickerB = rememberLauncherForActivityResult(AudioFilePicker()) { uri ->
+                    if (uri != null) {
+                        try {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        } catch (_: SecurityException) {
+                        }
+                        deckB.selectTrack(this@MainActivity, uri)
+                        WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
+                    }
+                }
+
+                WaveSyncApp(
+                    deckA = deckA,
+                    deckB = deckB,
+                    recorder = recorder,
+                    playlistRepository = playlistRepository,
+                    playlists = playlists,
+                    hasAudioPermission = hasAudioPermission,
+                    onRequestAudioPermission = {
+                        val perms = buildList {
+                            add(audioPermission)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }.toTypedArray()
+                        permissionLauncher.launch(perms)
+                    },
+                    onPickTrackA = { pickerA.launch(Unit) },
+                    onPickTrackB = { pickerB.launch(Unit) },
+                    onStartRecording = startRecording,
+                    onPauseRecording = { WaveSyncDeckManager.pauseRecording() },
+                    onResumeRecording = { WaveSyncDeckManager.resumeRecording() },
+                    onStopRecording = { WaveSyncDeckManager.stopRecording() },
+                    spectrumState = WaveSyncDeckManager.masterSpectrumState,
+                    limiterActive = limiterActive
+                )
             }
         }
-
-        return name
     }
 }
