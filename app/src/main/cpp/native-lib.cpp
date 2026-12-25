@@ -24,12 +24,14 @@ namespace {
         jlong nextHandle = 1;
 
         ~EngineRegistry() {
-            // Stop and detach the audio callback before deck objects are freed.
-            mixer.stopStream();
-
+            // Detach deck pointers first so no recovery path can reopen a
+            // stream for a deck that is about to be freed, then stop the
+            // shared stream while the deck objects are still alive.
             for (size_t i = 0; i < 2; ++i) {
                 mixer.setDeck(i, nullptr);
             }
+
+            mixer.stopStream();
 
             decks.clear();
             deckSlots.clear();
@@ -139,16 +141,18 @@ Java_com_wavesync_app_audio_NativeAudioEngine_destroyDeckEngine(
         deckToDestroy = it->second;
         reg.decks.erase(it);
 
-        if (reg.decks.empty()) {
-            // No decks remain: stop the stream before detaching the last
-            // deck pointers so no callback can reference them afterwards.
-            reg.mixer.stopStream();
-        }
+        const bool noDecksRemain = reg.decks.empty();
 
         // setDeck(nullptr) waits until no audio callback is using the old
-        // deck pointer. Keeping the registry lock prevents a concurrent
-        // create/start from racing with stopStream above.
+        // deck pointer. Detach before stopping so any pending recovery sees
+        // that no deck is attached and cannot reopen a stream for it.
+        // Keeping the registry lock prevents a concurrent create/start from
+        // racing with the stopStream below.
         reg.mixer.setDeck(slot, nullptr);
+
+        if (noDecksRemain) {
+            reg.mixer.stopStream();
+        }
     }
 
     if (deckToDestroy) {
@@ -586,7 +590,7 @@ Java_com_wavesync_app_audio_NativeAudioEngine_setRecordingCaptureEnabled(
         // Start the shared output stream so silence is captured even when no
         // deck is currently playing. Stream start happens on the calling
         // (recording worker) thread, never inside the audio callback.
-        if (!mixer.ensureStreamStarted()) {
+        if (!mixer.ensureStreamStarted(false)) {
             __android_log_print(
                     ANDROID_LOG_ERROR,
                     JNI_LOG_TAG,

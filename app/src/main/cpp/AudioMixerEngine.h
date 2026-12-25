@@ -4,21 +4,36 @@
 #include <oboe/Oboe.h>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <semaphore.h>
+#include <thread>
+#include <vector>
 
 #include "DeckAudioEngine.h"
 
 class AudioMixerEngine : public oboe::AudioStreamDataCallback,
                          public oboe::AudioStreamErrorCallback {
 public:
-    AudioMixerEngine() = default;
+    AudioMixerEngine();
     ~AudioMixerEngine() override;
 
-    bool ensureStreamStarted();
+    // Returns true only when the shared output stream is open and started.
+    // When requireDeck is true, refuses to open a stream if no deck is
+    // attached. Recording capture passes false so it can still start the
+    // shared output stream for silence when independent of deck playback.
+    bool ensureStreamStarted(bool requireDeck = true);
+
+    // Manual/route-change recovery.
+    // Serializes with automatic error recovery and only returns true after the
+    // replacement stream was actually opened and started, and is still in a
+    // running phase when this function returns. Returns false when no deck is
+    // attached, when recovery fails, or when the mixer is shutting down.
     bool recoverStream();
+
     void stopStream();
 
     // Call only from a non-realtime thread.
@@ -46,6 +61,8 @@ public:
             int32_t numFrames
     ) override;
 
+    // These callbacks run on Oboe's error thread. They must remain lock-free,
+    // non-blocking, and must not perform stream recovery or teardown.
     void onErrorBeforeClose(
             oboe::AudioStream* stream,
             oboe::Result error
@@ -57,14 +74,51 @@ public:
     ) override;
 
 private:
-    bool openAndStartStreamLocked();
+    // Low two bits of activeStreamState_ hold the stream lifecycle phase.
+    // AudioStream allocations are at least 4-byte aligned.
+    enum class StreamPhase : uintptr_t {
+        Starting = 0,
+        Running = 1,
+        Errored = 2,
+        Closing = 3,
+    };
+
+    static constexpr uintptr_t STREAM_PHASE_MASK = static_cast<uintptr_t>(3u);
+    static constexpr uintptr_t STREAM_PTR_MASK = ~STREAM_PHASE_MASK;
+
+    static uintptr_t encodeStreamState(
+            oboe::AudioStream* stream,
+            StreamPhase phase
+    ) noexcept;
+
+    static oboe::AudioStream* streamFromState(uintptr_t state) noexcept;
+    static StreamPhase phaseFromState(uintptr_t state) noexcept;
+
+    // All stream lifecycle changes (open/start/stop/close/retire) are
+    // serialized by streamMutex_.
+    bool openAndStartStreamLocked(bool requireDeck);
+    void stopOrRetireActiveStreamLocked();
+    void retireErroredActiveStreamLocked();
+    bool anyDeckAttachedLocked() const noexcept;
+    bool activeStreamRunningLocked() noexcept;
+
+    void drainFailedStreamRecordsLocked(
+            oboe::AudioStream* activeStream,
+            bool& activeErrored,
+            oboe::Result& activeError
+    ) noexcept;
+
+    bool performSerializedRecovery(bool manualRequest);
+
+    void recoveryWorkerLoop();
+    void signalRecoveryWorker() noexcept;
 
     void waitForCallbackReaders() noexcept;
 
     static constexpr size_t MAX_DECKS = 2;
     static constexpr size_t SCRATCH_SIZE = 4096;
     static constexpr int32_t STREAM_SAMPLE_RATE =
-    DeckAudioEngine::STREAM_SAMPLE_RATE;
+            DeckAudioEngine::STREAM_SAMPLE_RATE;
 
     static constexpr float GAIN_SMOOTH_COEFF = 0.002f;
 
@@ -75,8 +129,41 @@ private:
     std::mutex streamMutex_;
     std::shared_ptr<oboe::AudioStream> stream_;
 
-    std::atomic<bool> streamRunning_{false};
-    std::atomic<bool> recovering_{false};
+    // Pointer to the active Oboe stream plus its lifecycle phase. This is the
+    // only stream state read by the Oboe error callbacks; it is lock-free.
+    std::atomic<uintptr_t> activeStreamState_{0};
+
+    // Lock-free error notification from onErrorAfterClose to the recovery
+    // worker. Oboe error callbacks may run concurrently for old/new streams.
+    static constexpr size_t FAILED_STREAM_SLOTS = 32;
+    std::array<std::atomic<oboe::AudioStream*>, FAILED_STREAM_SLOTS>
+            failedStreamSlots_{};
+    std::array<std::atomic<int>, FAILED_STREAM_SLOTS> failedErrorSlots_{};
+    std::atomic<uint32_t> failedStreamWriteIndex_{0};
+
+    // Dedicated recovery worker and manual-request completion tracking.
+    std::mutex recoveryMutex_;
+    std::condition_variable recoveryWaitCv_;
+    sem_t recoverySignal_{};
+    bool recoverySemInitialized_ = false;
+    std::thread recoveryWorker_;
+
+    std::atomic<bool> recoveryWorkerAvailable_{false};
+    std::atomic<bool> automaticRecoveryPending_{false};
+    std::atomic<bool> destroying_{false};
+    std::atomic<bool> workerStop_{false};
+
+    // One completion ticket per manual recovery caller. Requests queued
+    // before the worker starts an attempt share that attempt's ticket result
+    // (duplicate suppression); requests arriving during an attempt trigger a
+    // serialized follow-up attempt. Fields are guarded by recoveryMutex_.
+    struct ManualRecoveryTicket {
+        bool completed = false;
+        bool success = false;
+    };
+
+    std::vector<std::shared_ptr<ManualRecoveryTicket>>
+            pendingManualTickets_;
 
     std::array<std::atomic<DeckAudioEngine*>, MAX_DECKS> decks_{};
 

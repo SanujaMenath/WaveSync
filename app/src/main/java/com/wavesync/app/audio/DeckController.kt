@@ -42,6 +42,7 @@ class DeckController(
 
     private val controlLock = ReentrantLock()
     private val stateCondition = controlLock.newCondition()
+    private val shutdownCoordinator = DeckShutdownCoordinator()
 
     @Volatile
     private var isStreaming = false
@@ -372,11 +373,18 @@ class DeckController(
     fun pollPlaybackState() {
         if (playbackState != PlaybackState.PLAYING) return
 
+        // Capture the generation observed before reading completion so a
+        // delayed poll can never stop a newer playback generation.
+        val observedGeneration = streamGeneration
+
         if (engine.isCompleted()) {
-            positionMs = durationMs
-            stopStreamingAndEngine()
-            playbackState = PlaybackState.COMPLETED
-            statusMessage = "Playback completed"
+            val stoppedGeneration =
+                stopStreamingAndEngineForGeneration(observedGeneration)
+            if (stoppedGeneration != null && streamGeneration == stoppedGeneration) {
+                positionMs = durationMs
+                playbackState = PlaybackState.COMPLETED
+                statusMessage = "Playback completed"
+            }
             return
         }
 
@@ -533,12 +541,20 @@ class DeckController(
             }
         }
 
+        thread.name = "WaveSync-Decoder-$label"
+
+        var started = false
         controlLock.withLock {
-            streamThread = thread
+            if (isStreaming && streamGeneration == generation) {
+                streamThread = thread
+                started = true
+                thread.start()
+            }
         }
 
-        thread.name = "WaveSync-Decoder-$label"
-        thread.start()
+        if (!started) {
+            return
+        }
     }
 
     fun pause() {
@@ -575,8 +591,10 @@ class DeckController(
         waveformLoadJob?.cancel()
         waveformLoadJob = null
         waveformScope.cancel()
-        stopStreamingAndEngine()
-        engine.release()
+        shutdownCoordinator.runExclusive {
+            stopStreamingAndEngineInternal(null)
+            engine.release()
+        }
     }
 
     private fun requestSeek(targetMs: Long) {
@@ -625,30 +643,36 @@ class DeckController(
         }
     }
 
-    private fun stopStreamingAndEngine() {
-        val threadToJoin: Thread?
-        controlLock.withLock {
-            isStreaming = false
-            isPaused = false
-            pendingSeekMs = null
-            streamGeneration += 1L
-            stateCondition.signalAll()
-            threadToJoin = streamThread
-            streamThread = null
-        }
+    private fun stopStreamingAndEngine(): Long {
+        return stopStreamingAndEngineInternal(null) ?: streamGeneration
+    }
 
-        threadToJoin?.let { thread ->
-            thread.interrupt()
-            try {
-                // Join fully so the decoder producer cannot be writing while
-                // the native engine quiesces the consumer and clears the ring.
-                thread.join()
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-        }
+    private fun stopStreamingAndEngineForGeneration(expectedGeneration: Long): Long? {
+        return stopStreamingAndEngineInternal(expectedGeneration)
+    }
 
-        engine.stop()
+    private fun stopStreamingAndEngineInternal(expectedGeneration: Long?): Long? {
+        return shutdownCoordinator.runSerialized(
+            prepare = {
+                controlLock.withLock {
+                    if (expectedGeneration != null &&
+                        streamGeneration != expectedGeneration
+                    ) {
+                        null
+                    } else {
+                        isStreaming = false
+                        isPaused = false
+                        pendingSeekMs = null
+                        streamGeneration += 1L
+                        stateCondition.signalAll()
+                        val threadToJoin = streamThread
+                        streamThread = null
+                        PreparedDeckShutdown(streamGeneration, threadToJoin)
+                    }
+                }
+            },
+            stopEngine = { engine.stop() }
+        )
     }
 
     private fun postState(generation: Long, state: PlaybackState, message: String) {
