@@ -2,12 +2,12 @@ package com.wavesync.app.audio
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,12 +23,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import com.wavesync.app.ui.theme.WaveSyncColors
 
 /**
- * Compose Canvas waveform with played/unplayed coloring, position indicator,
+ * Compose Canvas waveform with played/unplayed coloring, a clear playhead,
  * and tap/drag seeking. Position is driven by the deck's playback position.
+ *
+ * Generation, caching and seek logic live outside this composable; this view
+ * only renders provided peaks and emits seek requests.
  */
 @Composable
 fun WaveformView(
@@ -44,9 +54,9 @@ fun WaveformView(
     var dragFraction by remember { mutableStateOf<Float?>(null) }
 
     val positionFraction = WaveformMath.progressFraction(positionMs, durationMs)
-
     val displayFraction = dragFraction ?: positionFraction
     val interactive = enabled && durationMs > 0L
+    val shape = RoundedCornerShape(6.dp)
 
     // Reset transient drag preview when the track or duration changes.
     LaunchedEffect(peaks, durationMs) {
@@ -56,9 +66,26 @@ fun WaveformView(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF151515))
+            .clip(shape)
+            .background(WaveSyncColors.Background)
+            .border(1.dp, WaveSyncColors.Border, shape)
+            .semantics {
+                contentDescription = "Waveform seek"
+                if (durationMs > 0L) {
+                    progressBarRangeInfo = ProgressBarRangeInfo(positionFraction, 0f..1f)
+                    if (enabled) {
+                        setProgress { target ->
+                            onSeek(
+                                WaveformMath.positionMsForFraction(
+                                    target.coerceIn(0f, 1f),
+                                    durationMs
+                                )
+                            )
+                            true
+                        }
+                    }
+                }
+            }
             .pointerInput(interactive, durationMs) {
                 if (!interactive) return@pointerInput
                 awaitEachGesture {
@@ -109,22 +136,15 @@ fun WaveformView(
             val height = size.height
             val centerY = height / 2f
 
-            // Subtle highlight for the played region.
-            if (displayFraction > 0f) {
-                drawRect(
-                    color = accentColor.copy(alpha = 0.08f),
-                    topLeft = Offset.Zero,
-                    size = Size(width * displayFraction, height)
-                )
-            }
-
             val bars = peaks
             if (bars != null && bars.isNotEmpty()) {
                 val barCount = bars.size
                 val slotWidth = width / barCount
-                val maxBarWidth = 8.dp.toPx()
-                val barWidth = (slotWidth * 0.6f).coerceIn(1f, maxBarWidth)
-                val maxHalfHeight = height * 0.44f
+                val maxBarWidth = 6.dp.toPx()
+                val barWidth = (slotWidth * 0.56f).coerceIn(1f, maxBarWidth)
+                val maxHalfHeight = height * 0.40f
+                val playedColor = accentColor
+                val unplayedColor = WaveSyncColors.WaveformUnplayed
 
                 for (i in 0 until barCount) {
                     val x = (i + 0.5f) * slotWidth
@@ -133,22 +153,17 @@ fun WaveformView(
                         .coerceAtLeast(1.5f)
                     val played = (x / width.coerceAtLeast(1f)) <= displayFraction
 
-                    val color = if (played) {
-                        accentColor
-                    } else {
-                        accentColor.copy(alpha = 0.32f)
-                    }
-
                     drawLine(
-                        color = color,
+                        color = if (played) playedColor else unplayedColor,
                         start = Offset(x, centerY - halfHeight),
                         end = Offset(x, centerY + halfHeight),
-                        strokeWidth = barWidth
+                        strokeWidth = barWidth,
+                        cap = StrokeCap.Round
                     )
                 }
             } else {
                 drawLine(
-                    color = Color(0xFF333333),
+                    color = WaveSyncColors.WaveformUnplayed.copy(alpha = 0.45f),
                     start = Offset(0f, centerY),
                     end = Offset(width, centerY),
                     strokeWidth = 2f
@@ -158,19 +173,19 @@ fun WaveformView(
             if (durationMs > 0L) {
                 val lineX = width * displayFraction
                 drawLine(
-                    color = Color.White,
+                    color = WaveSyncColors.TextPrimary,
                     start = Offset(lineX, 0f),
                     end = Offset(lineX, height),
-                    strokeWidth = 2f
+                    strokeWidth = 2.dp.toPx()
                 )
             }
         }
 
         if (loading) {
             Text(
-                text = "Generating waveform...",
+                text = "Loading waveform…",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFFAAAAAA)
+                color = WaveSyncColors.TextSecondary
             )
         }
     }

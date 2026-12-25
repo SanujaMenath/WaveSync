@@ -31,6 +31,10 @@ public:
     float consumePeakLevel() noexcept;
     bool isLimiterActive() const noexcept;
 
+    // Lock-free tap of the final (post-limiter) stereo master mix for the
+    // spectrum analyzer. Call from one non-realtime consumer thread only.
+    size_t readSpectrumSamples(float* dest, size_t maxSamples) noexcept;
+
     void setRecordingCaptureEnabled(bool enabled) noexcept;
     void clearRecordingBuffer() noexcept;
     size_t readRecordedSamples(float* dest, size_t maxSamples) noexcept;
@@ -89,8 +93,10 @@ private:
     std::atomic<bool> limiterActive_{false};
 
     static constexpr size_t RECORD_BUFFER_CAPACITY = 1 << 19;
+    static constexpr size_t SPECTRUM_BUFFER_CAPACITY = 1 << 14;
 
     SpscRingBuffer recordBuffer_{RECORD_BUFFER_CAPACITY};
+    SpscRingBuffer spectrumBuffer_{SPECTRUM_BUFFER_CAPACITY};
 
     std::atomic<bool> recordingCaptureEnabled_{false};
     std::atomic<uint64_t> droppedRecordFrames_{0};

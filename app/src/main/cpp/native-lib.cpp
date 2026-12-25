@@ -659,3 +659,38 @@ Java_com_wavesync_app_audio_NativeAudioEngine_isMasterLimiterActive(
 
     return registry().mixer.isLimiterActive() ? JNI_TRUE : JNI_FALSE;
 }
+
+// ============================================================
+// MASTER OUTPUT SPECTRUM TAP
+// ============================================================
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_wavesync_app_audio_NativeAudioEngine_readMasterSpectrumSamples(
+        JNIEnv* env,
+        jobject /* this */,
+        jfloatArray dest,
+        jint maxSamples) {
+
+    if (dest == nullptr || maxSamples < 2) {
+        return 0;
+    }
+
+    const jsize len = env->GetArrayLength(dest);
+    const jint safeMax = (maxSamples < len) ? maxSamples : len;
+
+    jfloat* ptr = env->GetFloatArrayElements(dest, nullptr);
+
+    if (ptr == nullptr) {
+        return 0;
+    }
+
+    const size_t readCount = registry().mixer.readSpectrumSamples(
+            ptr,
+            static_cast<size_t>(safeMax)
+    );
+
+    env->ReleaseFloatArrayElements(dest, ptr, 0);
+
+    return static_cast<jint>(readCount);
+}

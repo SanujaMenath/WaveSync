@@ -6,8 +6,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import com.wavesync.app.audio.DeckController
 import com.wavesync.app.audio.DeckControllerCaptureSource
+import com.wavesync.app.audio.MasterSpectrumSampler
+import com.wavesync.app.audio.MasterSpectrumState
 import com.wavesync.app.audio.MixRecorder
 import com.wavesync.app.audio.PlaybackState
+import com.wavesync.app.audio.SpectrumFrame
 
 /**
  * Process-scoped holder for both independent DJ decks and shared mixer state.
@@ -30,6 +33,10 @@ object WaveSyncDeckManager {
     lateinit var mixRecorder: MixRecorder
         private set
 
+    private lateinit var spectrumSampler: MasterSpectrumSampler
+
+    val masterSpectrumState = MasterSpectrumState()
+
     var crossfader by mutableFloatStateOf(0.5f)
         private set
 
@@ -44,7 +51,18 @@ object WaveSyncDeckManager {
         deckA.setCrossfader(crossfader)
         deckA.setMasterVolume(masterVolume)
         mixRecorder = MixRecorder(DeckControllerCaptureSource(deckA))
+        spectrumSampler = MasterSpectrumSampler(
+            reader = { buffer, maxSamples ->
+                deckA.readMasterSpectrumSamples(buffer, maxSamples)
+            }
+        )
         initialized = true
+    }
+
+    @Synchronized
+    fun sampleMasterSpectrum(active: Boolean): SpectrumFrame {
+        ensureInitialized()
+        return spectrumSampler.sample(active)
     }
 
     fun startRecording(context: Context) {

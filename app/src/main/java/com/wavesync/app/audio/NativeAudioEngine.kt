@@ -34,6 +34,9 @@ class NativeAudioEngine(deckIndex: Int) {
     external fun isMasterLimiterActive(): Boolean
     external fun recoverMixerStream(): Boolean
 
+    // Final post-limiter stereo mix tap for the output spectrum analyzer.
+    external fun readMasterSpectrumSamples(dest: FloatArray, maxSamples: Int): Int
+
     // Per-deck real-time DJ effects
     private external fun setDeckFilter(handle: Long, enabled: Boolean, mode: Int, cutoffNorm: Float)
     private external fun setDeckEcho(handle: Long, enabled: Boolean, delayMs: Float, feedback: Float, mix: Float)

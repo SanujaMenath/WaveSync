@@ -243,6 +243,20 @@ bool AudioMixerEngine::isLimiterActive() const noexcept {
 return limiterActive_.load(std::memory_order_acquire);
 }
 
+size_t AudioMixerEngine::readSpectrumSamples(
+        float* dest,
+        size_t maxSamples
+) noexcept {
+    if (dest == nullptr || maxSamples < 2) {
+        return 0;
+    }
+
+    const size_t framesRead =
+            spectrumBuffer_.readStereoFrames(dest, maxSamples / 2);
+
+    return framesRead * 2;
+}
+
 void AudioMixerEngine::setRecordingCaptureEnabled(bool enabled) noexcept {
     if (enabled) {
         if (recordingCaptureEnabled_.load(std::memory_order_seq_cst)) {
@@ -479,6 +493,15 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
     }
 
     limiterActive_.store(blockLimited, std::memory_order_release);
+
+    // Always-on lock-free tap of the final stereo master output after the
+    // limiter. The audio callback only copies into a preallocated SPSC ring;
+    // FFT and band processing happen on a non-realtime consumer thread.
+    // If the consumer is stalled the ring drops new frames rather than
+    // blocking the audio callback.
+    if (channels == 2 && totalSamples >= 2) {
+        spectrumBuffer_.writeStereoFrames(output, totalFrames);
+    }
 
     // Capture final stereo master output after the limiter.
     if (channels == 2 &&

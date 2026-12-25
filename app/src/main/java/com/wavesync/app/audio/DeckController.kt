@@ -76,6 +76,9 @@ class DeckController(
     var trackName by mutableStateOf("No song selected")
         private set
 
+    var trackArtist by mutableStateOf("")
+        private set
+
     var playbackState by mutableStateOf(PlaybackState.IDLE)
         private set
 
@@ -241,17 +244,26 @@ class DeckController(
 
     fun isMasterLimiterActive(): Boolean = engine.isMasterLimiterActive()
 
+    fun readMasterSpectrumSamples(dest: FloatArray, maxSamples: Int): Int =
+        engine.readMasterSpectrumSamples(dest, maxSamples)
+
     fun recoverMixerStream(): Boolean = engine.recoverMixerStream()
 
     fun selectTrack(context: Context, uri: Uri) {
         selectTrack(
             uri = uri,
             displayName = getFileName(context, uri),
-            knownDurationMs = 0L
+            knownDurationMs = 0L,
+            artistName = ""
         )
     }
 
-    fun selectTrack(uri: Uri, displayName: String, knownDurationMs: Long = 0L) {
+    fun selectTrack(
+        uri: Uri,
+        displayName: String,
+        knownDurationMs: Long = 0L,
+        artistName: String = ""
+    ) {
         val wasActive = playbackState == PlaybackState.PLAYING ||
             playbackState == PlaybackState.PAUSED
         if (wasActive) {
@@ -260,6 +272,7 @@ class DeckController(
 
         selectedSong = uri
         trackName = displayName
+        trackArtist = artistName.trim()
         positionMs = 0L
         durationMs = knownDurationMs.coerceAtLeast(0L)
         isDraggingSlider = false
