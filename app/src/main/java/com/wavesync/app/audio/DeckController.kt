@@ -130,14 +130,42 @@ class DeckController(
     var volume by mutableFloatStateOf(1.0f)
         private set
 
+    private var eqState = DeckEqState()
+    private var eqSettingsContext: Context? = null
+    private val eqSettingsKey = DeckSettingsStore.keyForDeck(deckIndex)
+
     var eqLowDb by mutableFloatStateOf(0.0f)
+        private set
+
+    var eqLowMidDb by mutableFloatStateOf(0.0f)
         private set
 
     var eqMidDb by mutableFloatStateOf(0.0f)
         private set
 
+    var eqHighMidDb by mutableFloatStateOf(0.0f)
+        private set
+
     var eqHighDb by mutableFloatStateOf(0.0f)
         private set
+
+    var eqActivePresetId by mutableStateOf(EqPresets.FLAT_ID)
+        private set
+
+    var eqCustomPresets by mutableStateOf<List<EqPreset>>(emptyList())
+        private set
+
+    val eqAvailablePresets: List<EqPreset>
+        get() = EqPresets.BUILT_IN_PRESETS + eqCustomPresets
+
+    val eqActivePresetName: String
+        get() {
+            val activeId = eqActivePresetId
+            if (activeId == EqSettings.CUSTOM_PRESET_ID) return EqSettings.CUSTOM_PRESET_NAME
+            EqPresets.builtIn(activeId)?.let { return it.name }
+            return eqCustomPresets.firstOrNull { it.id == activeId }?.name
+                ?: EqPresets.FLAT_NAME
+        }
 
     // Real-time DJ Effects state
     var filterEnabled by mutableStateOf(false)
@@ -288,15 +316,100 @@ class DeckController(
         engine.setVolume(clamped)
     }
 
-    fun updateEq(lowDb: Float = eqLowDb, midDb: Float = eqMidDb, highDb: Float = eqHighDb) {
-        eqLowDb = lowDb.coerceIn(-12f, 12f)
-        eqMidDb = midDb.coerceIn(-12f, 12f)
-        eqHighDb = highDb.coerceIn(-12f, 12f)
-        engine.setEq(eqLowDb, eqMidDb, eqHighDb)
+    // ---- Phase 3: five-band EQ presets, custom presets, persistence ----
+
+    fun restoreEqSettings(context: Context) {
+        val appContext = context.applicationContext
+        eqSettingsContext = appContext
+        val restored = DeckSettingsStore.loadEqState(appContext, eqSettingsKey)
+        applyEqState(restored, persist = false)
     }
 
+    fun selectEqPreset(presetId: String): EqPresetResult {
+        val result = eqState.selectPreset(presetId)
+        if (result is EqPresetResult.Success && result.state != eqState) {
+            applyEqState(result.state, persist = true)
+        }
+        return result
+    }
+
+    fun updateEqBand(index: Int, gainDb: Float) {
+        val next = eqState.adjustBand(index, gainDb)
+        if (next != eqState) applyEqState(next, persist = true)
+    }
+
+    fun resetEqBand(index: Int) {
+        val next = eqState.resetBand(index)
+        if (next != eqState) applyEqState(next, persist = true)
+    }
+
+    fun saveEqCustomPreset(name: String): EqPresetResult {
+        val result = eqState.saveCustomPreset(name)
+        if (result is EqPresetResult.Success) applyEqState(result.state, persist = true)
+        return result
+    }
+
+    fun renameEqCustomPreset(presetId: String, newName: String): EqPresetResult {
+        val result = eqState.renameCustomPreset(presetId, newName)
+        if (result is EqPresetResult.Success && result.state != eqState) {
+            applyEqState(result.state, persist = true)
+        }
+        return result
+    }
+
+    fun deleteEqCustomPreset(presetId: String): EqPresetResult {
+        val result = eqState.deleteCustomPreset(presetId)
+        if (result is EqPresetResult.Success) applyEqState(result.state, persist = true)
+        return result
+    }
+
+    // Compatibility bridge used by the existing 3-control EQ overlay until
+    // Stage 3.4 replaces it with the full five-band panel.
+    fun updateEq(lowDb: Float = eqLowDb, midDb: Float = eqMidDb, highDb: Float = eqHighDb) {
+        updateEqBands(
+            lowDb = lowDb,
+            lowMidDb = eqLowMidDb,
+            midDb = midDb,
+            highMidDb = eqHighMidDb,
+            highDb = highDb
+        )
+    }
+
+    fun updateEqBands(
+        lowDb: Float = eqLowDb,
+        lowMidDb: Float = eqLowMidDb,
+        midDb: Float = eqMidDb,
+        highMidDb: Float = eqHighMidDb,
+        highDb: Float = eqHighDb
+    ) {
+        val next = eqState.withManualGains(
+            listOf(lowDb, lowMidDb, midDb, highMidDb, highDb)
+        )
+        if (next != eqState) applyEqState(next, persist = true)
+    }
+
+    // RESET EQ always returns to Flat (0 dB on all bands), regardless of the
+    // previously selected preset.
     fun resetEq() {
-        updateEq(0f, 0f, 0f)
+        val next = eqState.resetToFlat()
+        if (next != eqState) applyEqState(next, persist = true)
+    }
+
+    private fun applyEqState(state: DeckEqState, persist: Boolean) {
+        eqState = state
+        eqLowDb = state.gainsDb[0]
+        eqLowMidDb = state.gainsDb[1]
+        eqMidDb = state.gainsDb[2]
+        eqHighMidDb = state.gainsDb[3]
+        eqHighDb = state.gainsDb[4]
+        eqActivePresetId = state.activePresetId
+        eqCustomPresets = state.customPresets
+        engine.setEq(eqLowDb, eqLowMidDb, eqMidDb, eqHighMidDb, eqHighDb)
+        if (persist) {
+            eqSettingsContext?.let { context ->
+                DeckSettingsStore.saveEqState(context, eqSettingsKey, state)
+            }
+        }
     }
 
     // ---- Phase 2: tempo / rate / jog ----

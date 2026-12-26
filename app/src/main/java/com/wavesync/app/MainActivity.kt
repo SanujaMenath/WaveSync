@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
 
-        WaveSyncDeckManager.ensureInitialized()
+        WaveSyncDeckManager.ensureInitialized(applicationContext)
         val deckA = WaveSyncDeckManager.deckA
         val deckB = WaveSyncDeckManager.deckB
         val recorder = WaveSyncDeckManager.mixRecorder

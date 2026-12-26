@@ -25,6 +25,9 @@ object WaveSyncDeckManager {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var settingsRestored = false
+
     lateinit var deckA: DeckController
         private set
 
@@ -48,22 +51,29 @@ object WaveSyncDeckManager {
         private set
 
     @Synchronized
-    fun ensureInitialized() {
-        if (initialized) return
-        deckA = DeckController(label = "Deck A", deckIndex = 0)
-        deckB = DeckController(label = "Deck B", deckIndex = 1)
-        deckA.setCrossfader(crossfader)
-        deckA.setMasterVolume(masterVolume)
-        mixRecorder = MixRecorder(DeckControllerCaptureSource(deckA))
-        spectrumSampler = MasterSpectrumSampler(
-            reader = { buffer, maxSamples ->
-                deckA.readMasterSpectrumSamples(buffer, maxSamples)
-            }
-        )
-        syncCoordinator = DeckSyncCoordinator(deckA, deckB)
-        deckA.onSyncInvalidated = { syncCoordinator.update() }
-        deckB.onSyncInvalidated = { syncCoordinator.update() }
-        initialized = true
+    fun ensureInitialized(context: Context? = null) {
+        if (!initialized) {
+            deckA = DeckController(label = "Deck A", deckIndex = 0)
+            deckB = DeckController(label = "Deck B", deckIndex = 1)
+            deckA.setCrossfader(crossfader)
+            deckA.setMasterVolume(masterVolume)
+            mixRecorder = MixRecorder(DeckControllerCaptureSource(deckA))
+            spectrumSampler = MasterSpectrumSampler(
+                reader = { buffer, maxSamples ->
+                    deckA.readMasterSpectrumSamples(buffer, maxSamples)
+                }
+            )
+            syncCoordinator = DeckSyncCoordinator(deckA, deckB)
+            deckA.onSyncInvalidated = { syncCoordinator.update() }
+            deckB.onSyncInvalidated = { syncCoordinator.update() }
+            initialized = true
+        }
+        if (context != null && !settingsRestored) {
+            val appContext = context.applicationContext
+            deckA.restoreEqSettings(appContext)
+            deckB.restoreEqSettings(appContext)
+            settingsRestored = true
+        }
     }
 
     fun toggleSync(deck: DeckController) {

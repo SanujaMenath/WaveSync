@@ -125,7 +125,9 @@ fun DeckCard(
         if (deck.echoEnabled) add("ECHO")
         if (deck.reverbEnabled) add("REVERB")
         if (deck.flangerEnabled) add("FLANGER")
-        if (deck.eqLowDb != 0f || deck.eqMidDb != 0f || deck.eqHighDb != 0f) add("EQ")
+        if (deck.eqLowDb != 0f || deck.eqLowMidDb != 0f || deck.eqMidDb != 0f ||
+            deck.eqHighMidDb != 0f || deck.eqHighDb != 0f
+        ) add("EQ")
     }
     val hasProcessing = activeFx.isNotEmpty()
 

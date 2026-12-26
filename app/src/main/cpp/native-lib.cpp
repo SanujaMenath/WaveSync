@@ -268,16 +268,20 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_com_wavesync_app_audio_NativeAudioEngine_setDeckEq(
         JNIEnv* /* env */,
-jobject /* this */,
-jlong handle,
+        jobject /* this */,
+        jlong handle,
         jfloat lowDb,
-jfloat midDb,
+        jfloat lowMidDb,
+        jfloat midDb,
+        jfloat highMidDb,
         jfloat highDb) {
 
 if (auto deck = findDeck(handle)) {
 deck->setEqGains(
 static_cast<float>(lowDb),
+static_cast<float>(lowMidDb),
 static_cast<float>(midDb),
+static_cast<float>(highMidDb),
 static_cast<float>(highDb)
 );
 }

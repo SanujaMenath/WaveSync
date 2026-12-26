@@ -20,7 +20,14 @@ class NativeAudioEngine(deckIndex: Int) {
     private external fun setDeckVolume(handle: Long, volume: Float)
     private external fun setDeckRate(handle: Long, rate: Float)
     private external fun getDeckRate(handle: Long): Float
-    private external fun setDeckEq(handle: Long, lowDb: Float, midDb: Float, highDb: Float)
+    private external fun setDeckEq(
+        handle: Long,
+        lowDb: Float,
+        lowMidDb: Float,
+        midDb: Float,
+        highMidDb: Float,
+        highDb: Float
+    )
     private external fun sendDeckAudioData(handle: Long, samples: FloatArray, offset: Int, length: Int): Int
     private external fun clearDeckBuffer(handle: Long)
     private external fun setDeckEndOfStream(handle: Long, eos: Boolean)
@@ -104,17 +111,28 @@ class NativeAudioEngine(deckIndex: Int) {
         return if (h != 0L) getDeckRate(h).coerceIn(TempoMath.MIN_RATE, TempoMath.MAX_RATE) else 1.0f
     }
 
-    fun setEq(lowDb: Float, midDb: Float, highDb: Float) {
+    fun setEq(
+        lowDb: Float,
+        lowMidDb: Float,
+        midDb: Float,
+        highMidDb: Float,
+        highDb: Float
+    ) {
         val h = handle
         if (h != 0L) {
             setDeckEq(
                 h,
-                lowDb.coerceIn(-12f, 12f),
-                midDb.coerceIn(-12f, 12f),
-                highDb.coerceIn(-12f, 12f)
+                sanitizeEqGain(lowDb),
+                sanitizeEqGain(lowMidDb),
+                sanitizeEqGain(midDb),
+                sanitizeEqGain(highMidDb),
+                sanitizeEqGain(highDb)
             )
         }
     }
+
+    private fun sanitizeEqGain(gainDb: Float): Float =
+        if (gainDb.isFinite()) gainDb.coerceIn(-12f, 12f) else 0f
 
     fun sendAudioData(samples: FloatArray, offset: Int, length: Int): Int {
         val h = handle

@@ -110,12 +110,16 @@ void DeckAudioEngine::resetReaderState() noexcept {
 
 void DeckAudioEngine::setEqGains(
         float lowDb,
+        float lowMidDb,
         float midDb,
+        float highMidDb,
         float highDb
 ) noexcept {
     eq_.setGains(
             lowDb,
+            lowMidDb,
             midDb,
+            highMidDb,
             highDb,
             static_cast<float>(STREAM_SAMPLE_RATE)
     );
