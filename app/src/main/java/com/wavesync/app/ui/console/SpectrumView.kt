@@ -92,21 +92,19 @@ fun SpectrumView(
                 )
                 val minBarHeight = 1.dp.toPx()
                 val capHeight = 1.5.dp.toPx()
-                val hotThreshold = 0.82f
 
                 for (i in 0 until count) {
                     val value = bands.getOrElse(i) { 0f }.coerceIn(0f, 1f)
                     val peak = peaks.getOrElse(i) { 0f }.coerceIn(0f, 1f)
-                    val region = i * 3 / count
-                    val isTreble = region == 2
-                    val isHot = value >= hotThreshold || peak >= 0.86f
 
-                    val barColor = when {
-                        isHot && isTreble -> WaveSyncColors.SpectrumWarm
-                        region == 0 -> WaveSyncColors.SpectrumBass
-                        region == 1 -> WaveSyncColors.SpectrumMid
-                        else -> WaveSyncColors.SpectrumBass
+                    // Frequency-based gradient: cyan lows -> blue/magenta mids
+                    // -> neon red highs. Bar and peak share the same color.
+                    val frequencyFraction = if (count > 1) {
+                        i.toFloat() / (count - 1).toFloat()
+                    } else {
+                        0f
                     }
+                    val barColor = WaveSyncColors.spectrumColorFor(frequencyFraction)
                     val left = padHorizontal + i * slot + (slot - barWidth) / 2f
 
                     val rawHeight = plotHeight * value
@@ -125,11 +123,7 @@ fun SpectrumView(
                             padTop + plotHeight - peak * plotHeight - capHeight / 2f
                             ).coerceIn(padTop, padTop + plotHeight - capHeight)
                         drawRoundRect(
-                            color = if (peak >= hotThreshold) {
-                                WaveSyncColors.SpectrumWarm
-                            } else {
-                                WaveSyncColors.SpectrumPeak
-                            },
+                            color = barColor,
                             topLeft = Offset(left, capTop),
                             size = Size(barWidth, capHeight),
                             cornerRadius = CornerRadius(capHeight / 2f)
@@ -148,19 +142,19 @@ fun SpectrumView(
             Text(
                 text = "BASS",
                 style = MaterialTheme.typography.labelSmall,
-                color = WaveSyncColors.SpectrumBass,
+                color = WaveSyncColors.MutedText,
                 maxLines = 1
             )
             Text(
                 text = "MID",
                 style = MaterialTheme.typography.labelSmall,
-                color = WaveSyncColors.SpectrumMid,
+                color = WaveSyncColors.MutedText,
                 maxLines = 1
             )
             Text(
                 text = "TREBLE",
                 style = MaterialTheme.typography.labelSmall,
-                color = WaveSyncColors.SpectrumWarm,
+                color = WaveSyncColors.MutedText,
                 maxLines = 1
             )
         }

@@ -97,11 +97,13 @@ fun WaveSyncApp(
 
     val loadToDeckA: (AudioTrack) -> Unit = { track ->
         deckA.selectTrack(track.uri, track.title, track.durationMs, track.artist)
+        deckA.requestBpmAnalysis(context)
         notifyService()
         screen = AppScreen.CONSOLE
     }
     val loadToDeckB: (AudioTrack) -> Unit = { track ->
         deckB.selectTrack(track.uri, track.title, track.durationMs, track.artist)
+        deckB.requestBpmAnalysis(context)
         notifyService()
         screen = AppScreen.CONSOLE
     }
@@ -165,11 +167,13 @@ fun WaveSyncApp(
                     playlists = playlists,
                     onLoadToDeckA = { uri, title, dur, artist ->
                         deckA.selectTrack(uri, title, dur, artist)
+                        deckA.requestBpmAnalysis(context)
                         notifyService()
                         screen = AppScreen.CONSOLE
                     },
                     onLoadToDeckB = { uri, title, dur, artist ->
                         deckB.selectTrack(uri, title, dur, artist)
+                        deckB.requestBpmAnalysis(context)
                         notifyService()
                         screen = AppScreen.CONSOLE
                     }
@@ -210,7 +214,7 @@ private fun AppTopBar(
                     onClick = onBack,
                     containerColor = WaveSyncColors.Elevated,
                     borderColor = WaveSyncColors.Border,
-                    buttonSize = 44.dp,
+                    buttonSize = 48.dp,
                     iconSize = 20.dp
                 )
                 Text(
@@ -238,7 +242,7 @@ private fun AppTopBar(
                     modifier = Modifier
                         .size(5.dp)
                         .clip(CircleShape)
-                        .background(WaveSyncColors.DeckA)
+                        .background(WaveSyncColors.MutedText)
                 )
                 Text(
                     text = routeLabel,
@@ -255,8 +259,8 @@ private fun AppTopBar(
                     onClick = onOpenLibrary,
                     containerColor = WaveSyncColors.Elevated,
                     borderColor = WaveSyncColors.Border,
-                    iconTint = WaveSyncColors.TextPrimary,
-                    buttonSize = 44.dp,
+                    iconTint = WaveSyncColors.PrimaryText,
+                    buttonSize = 48.dp,
                     iconSize = 20.dp
                 )
             }
@@ -268,8 +272,8 @@ private fun AppTopBar(
                     onClick = { menuExpanded = true },
                     containerColor = WaveSyncColors.Elevated,
                     borderColor = WaveSyncColors.Border,
-                    iconTint = WaveSyncColors.TextPrimary,
-                    buttonSize = 44.dp,
+                    iconTint = WaveSyncColors.PrimaryText,
+                    buttonSize = 48.dp,
                     iconSize = 20.dp
                 )
 
@@ -366,30 +370,30 @@ private fun WaveSyncWordmark() {
                 modifier = Modifier
                     .size(width = 3.dp, height = 9.dp)
                     .clip(RoundedCornerShape(1.5.dp))
-                    .background(WaveSyncColors.DeckA)
+                    .background(WaveSyncColors.BrandPrimary)
             )
             Box(
                 modifier = Modifier
                     .size(width = 3.dp, height = 17.dp)
                     .clip(RoundedCornerShape(1.5.dp))
-                    .background(WaveSyncColors.DeckA)
+                    .background(WaveSyncColors.BrandPrimary)
             )
             Box(
                 modifier = Modifier
                     .size(width = 3.dp, height = 12.dp)
                     .clip(RoundedCornerShape(1.5.dp))
-                    .background(WaveSyncColors.DeckA)
+                    .background(WaveSyncColors.BrandPrimary)
             )
         }
         Text(
             text = "Wave",
             style = MaterialTheme.typography.titleMedium,
-            color = WaveSyncColors.TextPrimary
+            color = WaveSyncColors.BrandPrimary
         )
         Text(
             text = "Sync",
             style = MaterialTheme.typography.titleMedium,
-            color = WaveSyncColors.DeckA
+            color = WaveSyncColors.BrandAccent
         )
     }
 }
@@ -403,7 +407,7 @@ private fun TopBarMenuItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp),

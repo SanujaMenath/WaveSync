@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -57,18 +59,19 @@ fun WaveformView(
     val displayFraction = dragFraction ?: positionFraction
     val interactive = enabled && durationMs > 0L
     val shape = RoundedCornerShape(6.dp)
+    val visualHeight = 40.dp
 
     // Reset transient drag preview when the track or duration changes.
     LaunchedEffect(peaks, durationMs) {
         dragFraction = null
     }
 
+    // The outer box is the full-width, at-least-48dp touch/seek target; the
+    // waveform itself renders as a ~40dp visual band centered inside it.
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(WaveSyncColors.Background)
-            .border(1.dp, WaveSyncColors.Border, shape)
+            .heightIn(min = 48.dp)
             .semantics {
                 contentDescription = "Waveform seek"
                 if (durationMs > 0L) {
@@ -131,62 +134,72 @@ fun WaveformView(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val width = size.width
-            val height = size.height
-            val centerY = height / 2f
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(visualHeight)
+                .clip(shape)
+                .background(WaveSyncColors.Background)
+                .border(1.dp, WaveSyncColors.Border, shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val width = size.width
+                val height = size.height
+                val centerY = height / 2f
 
-            val bars = peaks
-            if (bars != null && bars.isNotEmpty()) {
-                val barCount = bars.size
-                val slotWidth = width / barCount
-                val maxBarWidth = 6.dp.toPx()
-                val barWidth = (slotWidth * 0.56f).coerceIn(1f, maxBarWidth)
-                val maxHalfHeight = height * 0.40f
-                val playedColor = accentColor
-                val unplayedColor = WaveSyncColors.WaveformUnplayed
+                val bars = peaks
+                if (bars != null && bars.isNotEmpty()) {
+                    val barCount = bars.size
+                    val slotWidth = width / barCount
+                    val maxBarWidth = 6.dp.toPx()
+                    val barWidth = (slotWidth * 0.56f).coerceIn(1f, maxBarWidth)
+                    val maxHalfHeight = height * 0.40f
+                    val playedColor = accentColor
+                    val unplayedColor = WaveSyncColors.WaveformUnplayed
 
-                for (i in 0 until barCount) {
-                    val x = (i + 0.5f) * slotWidth
-                    val amplitude = bars[i].coerceIn(0f, 1f)
-                    val halfHeight = (amplitude * maxHalfHeight)
-                        .coerceAtLeast(1.5f)
-                    val played = (x / width.coerceAtLeast(1f)) <= displayFraction
+                    for (i in 0 until barCount) {
+                        val x = (i + 0.5f) * slotWidth
+                        val amplitude = bars[i].coerceIn(0f, 1f)
+                        val halfHeight = (amplitude * maxHalfHeight)
+                            .coerceAtLeast(1.5f)
+                        val played = (x / width.coerceAtLeast(1f)) <= displayFraction
 
+                        drawLine(
+                            color = if (played) playedColor else unplayedColor,
+                            start = Offset(x, centerY - halfHeight),
+                            end = Offset(x, centerY + halfHeight),
+                            strokeWidth = barWidth,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                } else {
                     drawLine(
-                        color = if (played) playedColor else unplayedColor,
-                        start = Offset(x, centerY - halfHeight),
-                        end = Offset(x, centerY + halfHeight),
-                        strokeWidth = barWidth,
-                        cap = StrokeCap.Round
+                        color = WaveSyncColors.WaveformUnplayed.copy(alpha = 0.45f),
+                        start = Offset(0f, centerY),
+                        end = Offset(width, centerY),
+                        strokeWidth = 2f
                     )
                 }
-            } else {
-                drawLine(
-                    color = WaveSyncColors.WaveformUnplayed.copy(alpha = 0.45f),
-                    start = Offset(0f, centerY),
-                    end = Offset(width, centerY),
-                    strokeWidth = 2f
-                )
+
+                if (durationMs > 0L) {
+                    val lineX = width * displayFraction
+                    drawLine(
+                        color = WaveSyncColors.TextPrimary,
+                        start = Offset(lineX, 0f),
+                        end = Offset(lineX, height),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                }
             }
 
-            if (durationMs > 0L) {
-                val lineX = width * displayFraction
-                drawLine(
-                    color = WaveSyncColors.TextPrimary,
-                    start = Offset(lineX, 0f),
-                    end = Offset(lineX, height),
-                    strokeWidth = 2.dp.toPx()
+            if (loading) {
+                Text(
+                    text = "Loading waveform…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WaveSyncColors.TextSecondary
                 )
             }
-        }
-
-        if (loading) {
-            Text(
-                text = "Loading waveform…",
-                style = MaterialTheme.typography.labelSmall,
-                color = WaveSyncColors.TextSecondary
-            )
         }
     }
 }

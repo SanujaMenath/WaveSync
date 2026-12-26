@@ -24,13 +24,15 @@ import com.wavesync.app.service.WaveSyncPlaybackService
 import com.wavesync.app.ui.theme.WaveSyncColors
 
 /**
- * V2 landscape DJ console:
+ * Landscape DJ console:
  *
- *   Deck A (38%)  |  Central Mixer (24%)  |  Deck B (38%)
+ *   Deck A (37%)  |  Central Mixer (26%)  |  Deck B (37%)
  *
  * The Activity is locked to landscape in AndroidManifest.xml; there is no
- * portrait stacked fallback. Both decks and the mixer stay visible at once and
- * scale their internal spacing to the available landscape height.
+ * portrait stacked fallback. Both decks and the mixer stay visible at once.
+ * Deck cards choose between the 130dp and 112dp jog from their measured card
+ * height (see [ConsoleLayoutMath]) so 800x360 dp layouts stay unclipped with
+ * 48dp touch targets.
  */
 @Composable
 fun ConsoleScreen(
@@ -63,7 +65,12 @@ fun ConsoleScreen(
                 .fillMaxSize()
                 .padding(4.dp)
         ) {
-            val gap = if (maxHeight < 300.dp) 4.dp else 6.dp
+            // BoxWithConstraints reports the card area after the outer 4dp
+            // console padding; the layout helper expects the unpadded console
+            // height, so add that padding back before choosing the gap.
+            val gap = ConsoleLayoutMath.columnGapDp(
+                maxHeight.value + ConsoleLayoutMath.OUTER_PADDING_DP * 2f
+            ).dp
 
             Row(
                 modifier = Modifier.fillMaxSize(),
@@ -91,8 +98,19 @@ fun ConsoleScreen(
                         notifyService()
                     },
                     onOpenEffects = { effectsDeckIndex = 0 },
+                    onTempoChange = { percent ->
+                        WaveSyncDeckManager.onTempoChangedByUser(deckA)
+                        deckA.changeTempo(percent)
+                        WaveSyncDeckManager.updateSync()
+                    },
+                    onTempoReset = {
+                        WaveSyncDeckManager.onTempoChangedByUser(deckA)
+                        deckA.resetTempo()
+                        WaveSyncDeckManager.updateSync()
+                    },
+                    onToggleSync = { WaveSyncDeckManager.toggleSync(deckA) },
                     modifier = Modifier
-                        .weight(0.38f)
+                        .weight(ConsoleLayoutMath.DECK_WEIGHT)
                         .fillMaxHeight()
                 )
 
@@ -109,7 +127,7 @@ fun ConsoleScreen(
                     onResumeRecording = onResumeRecording,
                     onStopRecording = onStopRecording,
                     modifier = Modifier
-                        .weight(0.24f)
+                        .weight(ConsoleLayoutMath.MIXER_WEIGHT)
                         .fillMaxHeight()
                 )
 
@@ -135,8 +153,19 @@ fun ConsoleScreen(
                         notifyService()
                     },
                     onOpenEffects = { effectsDeckIndex = 1 },
+                    onTempoChange = { percent ->
+                        WaveSyncDeckManager.onTempoChangedByUser(deckB)
+                        deckB.changeTempo(percent)
+                        WaveSyncDeckManager.updateSync()
+                    },
+                    onTempoReset = {
+                        WaveSyncDeckManager.onTempoChangedByUser(deckB)
+                        deckB.resetTempo()
+                        WaveSyncDeckManager.updateSync()
+                    },
+                    onToggleSync = { WaveSyncDeckManager.toggleSync(deckB) },
                     modifier = Modifier
-                        .weight(0.38f)
+                        .weight(ConsoleLayoutMath.DECK_B_WEIGHT)
                         .fillMaxHeight()
                 )
             }

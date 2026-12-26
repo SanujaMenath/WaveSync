@@ -38,6 +38,7 @@ import com.wavesync.app.ui.components.VolumeKnob
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.formatTime
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.tabularDigits
 
 @Composable
 fun CentralMixer(
@@ -66,12 +67,9 @@ fun CentralMixer(
         val hPad = if (dense) 6.dp else 10.dp
         val vPad = if (dense) 6.dp else 8.dp
         val gap = if (dense) 4.dp else 6.dp
-        val knobSize = when {
-            maxHeight < 270.dp -> 40.dp
-            dense -> 48.dp
-            else -> 58.dp
-        }
-        val recordButtonSize = if (maxWidth < 146.dp) 40.dp else 44.dp
+        val knobSize = if (dense) 48.dp else 58.dp
+        // Recording transport always keeps the 48dp minimum touch target.
+        val recordButtonSize = 48.dp
 
         Column(
             modifier = Modifier
@@ -179,11 +177,16 @@ private fun LimiterIndicator(active: Boolean) {
     val shape = RoundedCornerShape(6.dp)
     Row(
         modifier = Modifier
+            .fillMaxWidth()
             .clip(shape)
             .background(WaveSyncColors.Elevated)
             .border(
                 1.dp,
-                if (active) WaveSyncColors.DeckB.copy(alpha = 0.7f) else WaveSyncColors.Border,
+                if (active) {
+                    WaveSyncColors.WarmLevel.copy(alpha = 0.7f)
+                } else {
+                    WaveSyncColors.Border
+                },
                 shape
             )
             .semantics {
@@ -198,12 +201,12 @@ private fun LimiterIndicator(active: Boolean) {
             modifier = Modifier
                 .size(5.dp)
                 .clip(CircleShape)
-                .background(if (active) WaveSyncColors.DeckB else WaveSyncColors.TextSecondary)
+                .background(if (active) WaveSyncColors.WarmLevel else WaveSyncColors.MutedText)
         )
         Text(
             text = "LIMITER",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) WaveSyncColors.DeckB else WaveSyncColors.TextSecondary,
+            style = MaterialTheme.typography.labelSmall.tabularDigits,
+            color = if (active) WaveSyncColors.WarmLevel else WaveSyncColors.MutedText,
             maxLines = 1
         )
     }
@@ -224,27 +227,27 @@ private fun RecordingSection(
     val statusLabel: String
     when (recState) {
         RecordingState.RECORDING -> {
-            statusColor = WaveSyncColors.Record
+            statusColor = WaveSyncColors.Recording
             statusLabel = "REC"
         }
         RecordingState.PAUSED -> {
-            statusColor = WaveSyncColors.DeckB
+            statusColor = WaveSyncColors.MutedText
             statusLabel = "PAUSED"
         }
         RecordingState.PREPARING -> {
-            statusColor = WaveSyncColors.DeckA
+            statusColor = WaveSyncColors.MutedText
             statusLabel = "PREPARING"
         }
         RecordingState.FINALIZING -> {
-            statusColor = WaveSyncColors.DeckA
+            statusColor = WaveSyncColors.MutedText
             statusLabel = "SAVING"
         }
         RecordingState.ERROR -> {
-            statusColor = WaveSyncColors.Record
+            statusColor = WaveSyncColors.Recording
             statusLabel = "ERROR"
         }
         RecordingState.IDLE -> {
-            statusColor = WaveSyncColors.TextSecondary
+            statusColor = WaveSyncColors.MutedText
             statusLabel = "READY"
         }
     }
@@ -277,11 +280,11 @@ private fun RecordingSection(
             Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = formatTime(recorder.durationMs),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabularDigits,
                 color = if (recState == RecordingState.IDLE) {
-                    WaveSyncColors.TextSecondary
+                    WaveSyncColors.MutedText
                 } else {
-                    WaveSyncColors.TextPrimary
+                    WaveSyncColors.PrimaryText
                 },
                 maxLines = 1
             )
@@ -292,7 +295,7 @@ private fun RecordingSection(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val iconSize = if (buttonSize < 44.dp) 18.dp else 20.dp
+            val iconSize = 20.dp
             val canRecord = recState == RecordingState.IDLE ||
                 recState == RecordingState.ERROR
             ConsoleIconButton(
@@ -300,14 +303,14 @@ private fun RecordingSection(
                 contentDescription = "Start recording",
                 onClick = onStart,
                 enabled = canRecord,
-                iconTint = WaveSyncColors.Record,
+                iconTint = WaveSyncColors.Recording,
                 containerColor = if (canRecord) {
-                    WaveSyncColors.Record.copy(alpha = 0.14f)
+                    WaveSyncColors.Recording.copy(alpha = 0.14f)
                 } else {
                     WaveSyncColors.Elevated
                 },
                 borderColor = if (canRecord) {
-                    WaveSyncColors.Record.copy(alpha = 0.65f)
+                    WaveSyncColors.Recording.copy(alpha = 0.65f)
                 } else {
                     WaveSyncColors.Border
                 },
@@ -322,7 +325,7 @@ private fun RecordingSection(
                 contentDescription = if (isPaused) "Resume recording" else "Pause recording",
                 onClick = if (isPaused) onResume else onPause,
                 enabled = canPauseOrResume,
-                iconTint = if (isPaused) WaveSyncColors.DeckA else WaveSyncColors.TextPrimary,
+                iconTint = WaveSyncColors.PrimaryText,
                 containerColor = if (canPauseOrResume) {
                     WaveSyncColors.Elevated
                 } else {
@@ -341,15 +344,15 @@ private fun RecordingSection(
                 contentDescription = "Stop recording",
                 onClick = onStop,
                 enabled = canStop,
-                iconTint = WaveSyncColors.Record,
+                iconTint = WaveSyncColors.Recording,
                 containerColor = WaveSyncColors.Elevated,
                 borderColor = if (canStop) {
-                    WaveSyncColors.Record.copy(alpha = 0.5f)
+                    WaveSyncColors.Recording.copy(alpha = 0.5f)
                 } else {
                     WaveSyncColors.Border
                 },
                 buttonSize = buttonSize,
-                iconSize = if (buttonSize < 44.dp) 16.dp else 18.dp
+                iconSize = 18.dp
             )
         }
 
@@ -363,9 +366,9 @@ private fun RecordingSection(
                 text = message,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (recorder.errorMessage != null) {
-                    WaveSyncColors.Record
+                    WaveSyncColors.Recording
                 } else {
-                    WaveSyncColors.DeckB
+                    WaveSyncColors.MutedText
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

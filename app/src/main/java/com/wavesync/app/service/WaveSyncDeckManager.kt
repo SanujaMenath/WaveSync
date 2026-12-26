@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import com.wavesync.app.audio.DeckController
 import com.wavesync.app.audio.DeckControllerCaptureSource
+import com.wavesync.app.audio.DeckSyncCoordinator
 import com.wavesync.app.audio.MasterSpectrumSampler
 import com.wavesync.app.audio.MasterSpectrumState
 import com.wavesync.app.audio.MixRecorder
@@ -35,6 +36,9 @@ object WaveSyncDeckManager {
 
     private lateinit var spectrumSampler: MasterSpectrumSampler
 
+    lateinit var syncCoordinator: DeckSyncCoordinator
+        private set
+
     val masterSpectrumState = MasterSpectrumState()
 
     var crossfader by mutableFloatStateOf(0.5f)
@@ -56,7 +60,23 @@ object WaveSyncDeckManager {
                 deckA.readMasterSpectrumSamples(buffer, maxSamples)
             }
         )
+        syncCoordinator = DeckSyncCoordinator(deckA, deckB)
+        deckA.onSyncInvalidated = { syncCoordinator.update() }
+        deckB.onSyncInvalidated = { syncCoordinator.update() }
         initialized = true
+    }
+
+    fun toggleSync(deck: DeckController) {
+        ensureInitialized()
+        syncCoordinator.toggleSync(deck)
+    }
+
+    fun onTempoChangedByUser(deck: DeckController) {
+        if (initialized) syncCoordinator.onUserTempoChanged(deck)
+    }
+
+    fun updateSync() {
+        if (initialized) syncCoordinator.update()
     }
 
     @Synchronized

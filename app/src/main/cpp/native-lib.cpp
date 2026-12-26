@@ -283,6 +283,30 @@ static_cast<float>(highDb)
 }
 }
 
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_wavesync_app_audio_NativeAudioEngine_setDeckRate(
+        JNIEnv* /* env */,
+        jobject /* this */,
+        jlong handle,
+        jfloat rate) {
+
+if (auto deck = findDeck(handle)) {
+deck->setRate(static_cast<float>(rate));
+}
+}
+
+extern "C"
+JNIEXPORT jfloat JNICALL
+Java_com_wavesync_app_audio_NativeAudioEngine_getDeckRate(
+        JNIEnv* /* env */,
+        jobject /* this */,
+        jlong handle) {
+
+auto deck = findDeck(handle);
+return deck ? static_cast<jfloat>(deck->getRate()) : 1.0f;
+}
+
 // ============================================================
 // AUDIO DATA STREAMING
 // ============================================================

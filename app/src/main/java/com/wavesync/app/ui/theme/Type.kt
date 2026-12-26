@@ -7,8 +7,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Compact, precise console typography. Time readouts use FontFamily.Monospace
- * at call sites for stable digit widths.
+ * Compact, precise console typography. No label style drops below 11 sp.
+ * Time, BPM, tempo, dB and percentage readouts use [tabularDigits] so digits
+ * do not jitter as values update.
  */
 val WaveSyncTypography = Typography(
     titleLarge = TextStyle(
@@ -70,8 +71,12 @@ val WaveSyncTypography = Typography(
     labelSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 13.sp,
-        letterSpacing = 0.6.sp
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.4.sp
     )
 )
+
+/** Enables OpenType tabular figures so live numeric readouts keep a stable width. */
+val TextStyle.tabularDigits: TextStyle
+    get() = copy(fontFeatureSettings = "tnum")

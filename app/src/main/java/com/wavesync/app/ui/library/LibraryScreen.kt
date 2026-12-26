@@ -68,6 +68,7 @@ import com.wavesync.app.ui.components.ConsoleIconButton
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.formatTime
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.tabularDigits
 
 @Composable
 fun LibraryScreen(
@@ -137,10 +138,11 @@ fun LibraryScreen(
                         onClick = onRequestPermission,
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = WaveSyncColors.DeckA,
+                            containerColor = WaveSyncColors.PrimaryText,
                             contentColor = WaveSyncColors.Background
                         ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Text(
                             text = "Grant Audio Permission",
@@ -162,15 +164,15 @@ fun LibraryScreen(
                     fontSize = 13.sp,
                     fontFamily = FontFamily.Default
                 ),
-                cursorBrush = SolidColor(WaveSyncColors.DeckA),
+                cursorBrush = SolidColor(WaveSyncColors.PrimaryText),
                 modifier = Modifier.fillMaxWidth(),
                 decorationBox = { innerTextField ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .height(48.dp)
                             .clip(fieldShape)
-                            .background(WaveSyncColors.Surface)
+                            .background(WaveSyncColors.Panel)
                             .border(1.dp, WaveSyncColors.Border, fieldShape)
                             .padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +201,7 @@ fun LibraryScreen(
                         if (searchQuery.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) { searchQuery = "" },
                                 contentAlignment = Alignment.Center
@@ -243,8 +245,7 @@ fun LibraryScreen(
                         ConsoleChip(
                             label = order.label,
                             selected = sortOrder == order,
-                            onClick = { sortOrder = order },
-                            accentColor = WaveSyncColors.DeckA
+                            onClick = { sortOrder = order }
                         )
                     }
                 }
@@ -259,7 +260,7 @@ fun LibraryScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(
-                            color = WaveSyncColors.DeckA,
+                            color = WaveSyncColors.PrimaryText,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(28.dp)
                         )
@@ -339,11 +340,13 @@ fun LibraryScreen(
                                     onAddToPlaylist(playlist.id, track)
                                     trackForPlaylist = null
                                 },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text(
                                     text = "${playlist.name} (${playlist.trackCount})",
-                                    color = WaveSyncColors.DeckA,
+                                    color = WaveSyncColors.PrimaryText,
                                     style = MaterialTheme.typography.bodyMedium,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -353,8 +356,11 @@ fun LibraryScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { trackForPlaylist = null }) {
-                    Text("Close", color = WaveSyncColors.TextPrimary)
+                TextButton(
+                    onClick = { trackForPlaylist = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close", color = WaveSyncColors.PrimaryText)
                 }
             }
         )
@@ -430,7 +436,7 @@ private fun LibraryTrackRow(
             Text(
                 text = formatTime(track.durationMs),
                 color = WaveSyncColors.TextSecondary,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tabularDigits,
                 fontFamily = FontFamily.Monospace
             )
         }
@@ -455,11 +461,11 @@ private fun LibraryTrackRow(
                 icon = WaveIcons.Playlist,
                 contentDescription = "Add ${track.title} to playlist",
                 onClick = onAddPlaylist,
-                iconTint = WaveSyncColors.TextPrimary,
+                iconTint = WaveSyncColors.PrimaryText,
                 containerColor = WaveSyncColors.Elevated,
                 borderColor = WaveSyncColors.Border,
-                buttonSize = 44.dp,
-                iconSize = 18.dp
+                buttonSize = 48.dp,
+                iconSize = 20.dp
             )
         }
     }
@@ -475,7 +481,7 @@ private fun DeckLoadButton(
     val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(shape)
             .background(accentColor.copy(alpha = 0.14f))
             .border(1.dp, accentColor.copy(alpha = 0.65f), shape)
