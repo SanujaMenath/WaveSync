@@ -16,9 +16,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class PlaybackState {
     IDLE,
@@ -53,6 +56,13 @@ class DeckController(
     @Volatile
     private var pendingSeekMs: Long? = null
 
+    // True from an asynchronous play-start/seek request until the decoder
+    // thread has positioned the native engine and (when appropriate) resumed
+    // it. Polls must not read the engine's previous position during this
+    // window or the UI would briefly jump back to a stale source frame.
+    @Volatile
+    private var positionSyncInFlight = false
+
     @Volatile
     private var streamGeneration: Long = 0L
 
@@ -61,6 +71,25 @@ class DeckController(
     private val waveformScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var waveformLoadJob: Job? = null
     private var waveformTrackKey: String? = null
+    private var bpmAnalysisJob: Job? = null
+    private var bpmTrackKey: String? = null
+    private val cueMachine = CueStateMachine()
+    private val positionClock = PositionClock()
+    private val tapIntervalsNanos = ArrayDeque<Long>()
+    private var lastTapNanos: Long = 0L
+
+    @Volatile
+    private var jogBend: Float = 0f
+
+    @Volatile
+    private var syncTrim: Float = 0f
+
+    private var jogScrubActive = false
+    private var jogScrubStartMs = 0L
+    private var jogScrubTargetMs = 0L
+
+    /** Invoked on the main thread when sync needs re-evaluation. */
+    var onSyncInvalidated: (() -> Unit)? = null
 
     var selectedSong by mutableStateOf<Uri?>(null)
         private set
@@ -143,6 +172,43 @@ class DeckController(
     var flangerDepth by mutableFloatStateOf(0.5f)
         private set
     var flangerMix by mutableFloatStateOf(0.3f)
+        private set
+
+    // Phase 2: rate, cue, BPM and sync state
+    var tempoPercent by mutableFloatStateOf(0f)
+        private set
+
+    var effectiveRate by mutableFloatStateOf(1f)
+        private set
+
+    var cuePointMs by mutableStateOf<Long?>(null)
+        private set
+
+    var isCuePreviewing by mutableStateOf(false)
+        private set
+
+    var bpm by mutableStateOf<Float?>(null)
+        private set
+
+    var bpmConfidence by mutableFloatStateOf(0f)
+        private set
+
+    var beatAnchorMs by mutableFloatStateOf(0f)
+        private set
+
+    var isTapTempoOverride by mutableStateOf(false)
+        private set
+
+    var syncEnabled by mutableStateOf(false)
+        private set
+
+    var syncWarning by mutableStateOf(false)
+        private set
+
+    var syncStatusMessage by mutableStateOf<String?>(null)
+        private set
+
+    var isJogBendActive by mutableStateOf(false)
         private set
 
     fun updateFilter(enabled: Boolean = filterEnabled, mode: Int = filterMode, cutoff: Float = filterCutoff) {
@@ -233,6 +299,263 @@ class DeckController(
         updateEq(0f, 0f, 0f)
     }
 
+    // ---- Phase 2: tempo / rate / jog ----
+
+    fun changeTempo(percent: Float) {
+        val snapped = TempoMath.snapTempoPercent(percent)
+        tempoPercent = snapped
+        recomputeRate()
+    }
+
+    fun resetTempo() {
+        changeTempo(0f)
+    }
+
+    fun setJogBend(bend: Float) {
+        val safe = if (bend.isFinite()) {
+            bend.coerceIn(-TempoMath.MAX_JOG_BEND, TempoMath.MAX_JOG_BEND)
+        } else {
+            0f
+        }
+        if (safe == jogBend) return
+        jogBend = safe
+        isJogBendActive = abs(safe) > 0.0001f
+        recomputeRate()
+    }
+
+    fun clearJogBend() {
+        if (jogBend == 0f && !isJogBendActive) return
+        jogBend = 0f
+        isJogBendActive = false
+        recomputeRate()
+    }
+
+    fun setSyncTrim(trim: Float) {
+        val safe = if (trim.isFinite()) {
+            trim.coerceIn(-TempoMath.MAX_SYNC_TRIM, TempoMath.MAX_SYNC_TRIM)
+        } else {
+            0f
+        }
+        if (safe == syncTrim) return
+        syncTrim = safe
+        recomputeRate()
+    }
+
+    fun setSyncState(enabled: Boolean, warning: Boolean, statusMessage: String?) {
+        syncEnabled = enabled
+        syncWarning = warning
+        syncStatusMessage = statusMessage
+    }
+
+    private fun recomputeRate() {
+        val newRate = TempoMath.effectiveRate(tempoPercent, jogBend, syncTrim)
+        effectiveRate = newRate
+        engine.setRate(newRate)
+        val now = System.nanoTime()
+        if (playbackState == PlaybackState.PLAYING) {
+            val predicted = clampToDuration(positionClock.positionAt(now))
+            positionClock.sync(predicted, now, newRate, playing = true)
+        } else {
+            positionClock.updateRate(newRate)
+        }
+    }
+
+    fun beginJogScrub() {
+        if (playbackState != PlaybackState.PAUSED || cueMachine.previewing) return
+        jogScrubActive = true
+        jogScrubStartMs = positionMs
+        jogScrubTargetMs = positionMs
+    }
+
+    fun updateJogScrub(totalAngleDeltaDegrees: Float) {
+        if (!jogScrubActive) return
+        val target = WaveformMath.clampSeek(
+            JogMath.linearScrubPositionMs(jogScrubStartMs, totalAngleDeltaDegrees),
+            durationMs
+        )
+        jogScrubTargetMs = target
+        positionMs = target
+        positionClock.sync(target, System.nanoTime(), effectiveRate, playing = false)
+        if (isStreaming) requestSeek(target)
+    }
+
+    fun endJogScrub() {
+        if (!jogScrubActive) return
+        jogScrubActive = false
+        val target = WaveformMath.clampSeek(jogScrubTargetMs, durationMs)
+        seekTo(target)
+    }
+
+    // ---- Phase 2: cue state machine ----
+
+    fun cueDown() {
+        if (selectedSong == null) return
+        val pos = currentSourcePositionMs()
+        val decision = cueMachine.onCueDown(pos, playbackState)
+        syncCueState()
+        when (decision.action) {
+            CueStateMachine.Action.CUE_SET -> {
+                statusMessage = "Cue set"
+            }
+
+            CueStateMachine.Action.SEEK_TO_CUE_AND_PAUSE -> {
+                val point = decision.pointMs ?: return
+                if (playbackState == PlaybackState.PLAYING) {
+                    pause()
+                }
+                seekTo(point)
+                statusMessage = "Cue point"
+            }
+
+            CueStateMachine.Action.START_PREVIEW -> {
+                val point = decision.pointMs ?: return
+                positionMs = WaveformMath.clampSeek(point, durationMs)
+                if (playbackState == PlaybackState.PAUSED) {
+                    // Preview only starts when already parked at the cue, so
+                    // the primed ring is already aligned with the cue point.
+                    resume()
+                    statusMessage = "Cue preview"
+                }
+            }
+
+            CueStateMachine.Action.STOP_PREVIEW_AND_RETURN,
+            CueStateMachine.Action.NONE -> Unit
+        }
+    }
+
+    fun cueUp() {
+        val decision = cueMachine.onCueUp()
+        syncCueState()
+        if (decision.action == CueStateMachine.Action.STOP_PREVIEW_AND_RETURN) {
+            val point = decision.pointMs ?: return
+            if (playbackState == PlaybackState.PLAYING) {
+                pause()
+            }
+            seekTo(point)
+            statusMessage = "Cue point"
+        }
+    }
+
+    private fun syncCueState() {
+        cuePointMs = cueMachine.cuePointMs
+        isCuePreviewing = cueMachine.previewing
+    }
+
+    // ---- Phase 2: BPM / tap tempo ----
+
+    fun requestBpmAnalysis(context: Context) {
+        val uri = selectedSong
+        if (uri == null) {
+            bpmAnalysisJob?.cancel()
+            bpmAnalysisJob = null
+            bpmTrackKey = null
+            return
+        }
+
+        val key = uri.toString()
+        if (bpmTrackKey == key) return
+
+        bpmAnalysisJob?.cancel()
+        bpmTrackKey = key
+
+        val cached = BpmRepository.getCached(context, uri)
+        if (cached != null) {
+            applyBpmEstimate(cached, isOverride = false)
+            return
+        }
+
+        val appContext = context.applicationContext
+        bpmAnalysisJob = waveformScope.launch {
+            val estimate = BpmRepository.analyze(appContext, uri, durationMs)
+            if (bpmTrackKey == key && selectedSong == uri && estimate != null) {
+                applyBpmEstimate(estimate, isOverride = false)
+            }
+        }
+    }
+
+    fun applyBpmEstimate(estimate: BpmEstimate, isOverride: Boolean) {
+        if (!isOverride && isTapTempoOverride) return
+        bpm = estimate.bpm
+        bpmConfidence = estimate.confidence.coerceIn(0f, 1f)
+        beatAnchorMs = estimate.beatAnchorMs
+        isTapTempoOverride = isOverride
+        onSyncInvalidated?.invoke()
+    }
+
+    fun registerTapTempo(context: Context) {
+        val uri = selectedSong ?: return
+        val now = System.nanoTime()
+        if (lastTapNanos == 0L || now - lastTapNanos > 2_000_000_000L) {
+            tapIntervalsNanos.clear()
+            lastTapNanos = now
+            return
+        }
+        tapIntervalsNanos.addLast(now - lastTapNanos)
+        lastTapNanos = now
+        while (tapIntervalsNanos.size > 16) {
+            tapIntervalsNanos.removeFirst()
+        }
+        if (tapIntervalsNanos.isEmpty()) return
+
+        var sum = 0.0
+        for (interval in tapIntervalsNanos) sum += interval.toDouble()
+        val averageNs = (sum / tapIntervalsNanos.size).coerceAtLeast(1.0)
+        val rawBpm = 60_000_000_000.0 / averageNs
+        val clampedBpm = rawBpm.coerceIn(
+            BpmDetector.MIN_BPM.toDouble(),
+            BpmDetector.MAX_BPM.toDouble()
+        ).toFloat()
+
+        val beatMs = BeatMath.beatDurationMs(clampedBpm)
+        val posMs = currentSourcePositionMs()
+        val anchor = if (beatMs > 0f) {
+            (posMs.toDouble() % beatMs.toDouble()).toFloat()
+        } else {
+            0f
+        }
+        bpm = clampedBpm
+        bpmConfidence = 1f
+        beatAnchorMs = anchor
+        isTapTempoOverride = true
+        BpmRepository.saveTapOverride(context.applicationContext, uri, clampedBpm, anchor)
+        onSyncInvalidated?.invoke()
+    }
+
+    /**
+     * Frame-driven smooth position update between native polls. Called from
+     * the UI frame loop while playing; bounded and pure extrapolation.
+     */
+    fun tickPosition() {
+        if (playbackState != PlaybackState.PLAYING || isDraggingSlider) return
+        val predicted = positionClock.positionAt(System.nanoTime())
+        val clamped = clampToDuration(predicted)
+        if (clamped != positionMs) {
+            positionMs = clamped
+        }
+    }
+
+    private fun isPositionSyncPending(): Boolean =
+        positionSyncInFlight || pendingSeekMs != null
+
+    private fun currentSourcePositionMs(): Long {
+        val raw = if (playbackState == PlaybackState.PLAYING &&
+            !isPositionSyncPending()
+        ) {
+            engine.getPositionMs()
+        } else {
+            positionMs
+        }
+        return clampToDuration(raw)
+    }
+
+    private fun clampToDuration(position: Long): Long {
+        return if (durationMs > 0L) {
+            position.coerceIn(0L, durationMs)
+        } else {
+            position.coerceAtLeast(0L)
+        }
+    }
+
     fun setCrossfader(position: Float) {
         engine.setCrossfader(position.coerceIn(0f, 1f))
     }
@@ -277,8 +600,30 @@ class DeckController(
         positionMs = 0L
         durationMs = knownDurationMs.coerceAtLeast(0L)
         isDraggingSlider = false
+        pendingSeekMs = null
+        positionSyncInFlight = false
         playbackState = PlaybackState.STOPPED
         statusMessage = "Ready to play"
+
+        // Phase 2 track-change reset: cue point, tempo/jog/sync trim, BPM and
+        // any preview/scrub state belong to the previously loaded track.
+        cueMachine.onTrackChanged()
+        cuePointMs = null
+        isCuePreviewing = false
+        jogScrubActive = false
+        isJogBendActive = false
+        jogBend = 0f
+        syncTrim = 0f
+        tempoPercent = 0f
+        effectiveRate = 1f
+        engine.setRate(1f)
+        positionClock.updateRate(1f)
+        positionClock.reset(0L, System.nanoTime())
+        syncEnabled = false
+        syncWarning = false
+        syncStatusMessage = null
+        clearBpmTrackState()
+        onSyncInvalidated?.invoke()
 
         // Cancel any waveform generation for the previous track so stale
         // results can never be applied to the newly selected track.
@@ -288,6 +633,18 @@ class DeckController(
         waveformData = null
         isWaveformLoading = false
         waveformSelectionVersion += 1L
+    }
+
+    private fun clearBpmTrackState() {
+        bpmAnalysisJob?.cancel()
+        bpmAnalysisJob = null
+        bpmTrackKey = null
+        bpm = null
+        bpmConfidence = 0f
+        beatAnchorMs = 0f
+        isTapTempoOverride = false
+        tapIntervalsNanos.clear()
+        lastTapNanos = 0L
     }
 
     /**
@@ -354,14 +711,39 @@ class DeckController(
     fun seekTo(targetMs: Long) {
         val clamped = WaveformMath.clampSeek(targetMs, durationMs)
 
+        val wasPreviewing = cueMachine.cancelPreview()
+        if (wasPreviewing) {
+            syncCueState()
+            if (playbackState == PlaybackState.PLAYING) {
+                pause()
+            }
+        }
+        cueMachine.onSeekRequested()
+        syncCueState()
+
+        // A completed deck seeks into a stopped state so the next play starts
+        // from the requested source position instead of resetting to zero.
+        if (playbackState == PlaybackState.COMPLETED) {
+            playbackState = PlaybackState.STOPPED
+            statusMessage = "Ready to play"
+        }
+
         positionMs = clamped
         isDraggingSlider = false
+        val seekWhilePlaying = playbackState == PlaybackState.PLAYING
+        positionClock.sync(
+            clamped,
+            System.nanoTime(),
+            effectiveRate,
+            playing = seekWhilePlaying
+        )
 
         if (playbackState == PlaybackState.PLAYING ||
             playbackState == PlaybackState.PAUSED
         ) {
             requestSeek(clamped)
         }
+        onSyncInvalidated?.invoke()
     }
 
     fun updateDurationIfUnknown(knownDurationMs: Long) {
@@ -372,6 +754,10 @@ class DeckController(
 
     fun pollPlaybackState() {
         if (playbackState != PlaybackState.PLAYING) return
+        // While a play-start or seek is still being applied by the decoder
+        // thread the native engine reports the pre-seek position/completion;
+        // skip polling so the UI position never jumps backwards.
+        if (isPositionSyncPending()) return
 
         // Capture the generation observed before reading completion so a
         // delayed poll can never stop a newer playback generation.
@@ -381,20 +767,26 @@ class DeckController(
             val stoppedGeneration =
                 stopStreamingAndEngineForGeneration(observedGeneration)
             if (stoppedGeneration != null && streamGeneration == stoppedGeneration) {
+                cueMachine.cancelPreview()
+                syncCueState()
                 positionMs = durationMs
+                positionClock.sync(durationMs, System.nanoTime(), effectiveRate, false)
                 playbackState = PlaybackState.COMPLETED
                 statusMessage = "Playback completed"
+                onSyncInvalidated?.invoke()
             }
             return
         }
 
         if (!isDraggingSlider) {
             val current = engine.getPositionMs()
-            positionMs = if (durationMs > 0L) {
-                current.coerceIn(0L, durationMs)
-            } else {
-                current.coerceAtLeast(0L)
-            }
+            positionMs = clampToDuration(current)
+            positionClock.sync(
+                positionMs,
+                System.nanoTime(),
+                effectiveRate,
+                playing = true
+            )
         }
     }
 
@@ -402,7 +794,10 @@ class DeckController(
         val uri = selectedSong ?: return
         val startPos = if (playbackState == PlaybackState.COMPLETED) 0L else positionMs
 
+        cueMachine.cancelPreview()
+        syncCueState()
         stopStreamingAndEngine()
+        jogScrubActive = false
 
         val generation: Long
 
@@ -412,10 +807,14 @@ class DeckController(
             isStreaming = true
             isPaused = false
             pendingSeekMs = null
+            positionSyncInFlight = true
         }
 
+        positionMs = startPos
+        positionClock.sync(startPos, System.nanoTime(), effectiveRate, playing = true)
         playbackState = PlaybackState.PLAYING
         statusMessage = "Starting..."
+        onSyncInvalidated?.invoke()
 
         val appContext = context.applicationContext
 
@@ -438,6 +837,7 @@ class DeckController(
                     }
                 }
 
+                engine.setRate(effectiveRate)
                 engine.clearBuffer()
                 engine.setEndOfStream(false)
                 engine.resetPosition()
@@ -454,6 +854,12 @@ class DeckController(
                 if (!engine.start()) {
                     postState(generation, PlaybackState.ERROR, "Audio engine failed to start")
                     return@Thread
+                }
+
+                controlLock.withLock {
+                    if (streamGeneration == generation && pendingSeekMs == null) {
+                        positionSyncInFlight = false
+                    }
                 }
 
                 postState(generation, PlaybackState.PLAYING, "Playing")
@@ -535,6 +941,7 @@ class DeckController(
                         isStreaming = false
                         isPaused = false
                         pendingSeekMs = null
+                        positionSyncInFlight = false
                         stateCondition.signalAll()
                     }
                 }
@@ -558,38 +965,66 @@ class DeckController(
     }
 
     fun pause() {
+        val cancelPreview = cueMachine.cancelPreview()
+        if (cancelPreview) syncCueState()
+
+        var positionSyncPending = false
         controlLock.withLock {
             if (!isStreaming || isPaused) return
             isPaused = true
             engine.pause()
+            positionSyncPending = isPositionSyncPending()
             stateCondition.signalAll()
         }
+        // During an in-flight seek the engine still reports the old frame;
+        // keep the controller's target position instead of reading it back.
+        if (!positionSyncPending) {
+            positionMs = clampToDuration(engine.getPositionMs())
+        }
+        positionClock.sync(positionMs, System.nanoTime(), effectiveRate, playing = false)
         playbackState = PlaybackState.PAUSED
         statusMessage = "Paused"
+        onSyncInvalidated?.invoke()
     }
 
     fun resume() {
+        var resumed = false
         controlLock.withLock {
             if (!isStreaming || !isPaused) return
             isPaused = false
-            engine.resume()
+            // If a seek/start sync is still pending, the decoder thread
+            // resumes the engine after applying the exact source position.
+            if (!isPositionSyncPending()) {
+                engine.resume()
+            }
             stateCondition.signalAll()
+            resumed = true
         }
+        if (!resumed) return
+        positionClock.sync(positionMs, System.nanoTime(), effectiveRate, playing = true)
         playbackState = PlaybackState.PLAYING
         statusMessage = "Playing"
+        onSyncInvalidated?.invoke()
     }
 
     fun stop() {
+        cueMachine.onStop()
+        syncCueState()
         stopStreamingAndEngine()
         positionMs = 0L
         isDraggingSlider = false
+        jogScrubActive = false
+        positionClock.sync(0L, System.nanoTime(), effectiveRate, playing = false)
         playbackState = PlaybackState.STOPPED
         statusMessage = "Stopped"
+        onSyncInvalidated?.invoke()
     }
 
     fun release() {
         waveformLoadJob?.cancel()
         waveformLoadJob = null
+        bpmAnalysisJob?.cancel()
+        bpmAnalysisJob = null
         waveformScope.cancel()
         shutdownCoordinator.runExclusive {
             stopStreamingAndEngineInternal(null)
@@ -601,6 +1036,7 @@ class DeckController(
         controlLock.withLock {
             if (!isStreaming) return
             pendingSeekMs = targetMs
+            positionSyncInFlight = true
             stateCondition.signalAll()
         }
     }
@@ -611,11 +1047,9 @@ class DeckController(
 
     private fun handlePendingSeekIfNeeded(decoder: AudioDecoder): Boolean {
         val targetMs: Long
-        val shouldResume: Boolean
 
         controlLock.withLock {
             targetMs = pendingSeekMs ?: return false
-            shouldResume = !isPaused
             pendingSeekMs = null
         }
 
@@ -625,8 +1059,17 @@ class DeckController(
         engine.setBasePositionMs(actualMs)
         engine.setEndOfStream(false)
 
-        if (shouldResume && isStreaming) {
-            engine.resume()
+        controlLock.withLock {
+            val stillPending = pendingSeekMs != null
+            if (!stillPending) {
+                positionSyncInFlight = false
+            }
+            // Re-check under the lock so a concurrent pause() always wins
+            // over the post-seek resume. If a newer coalesced seek arrived,
+            // stay paused until the decoder loop applies that target.
+            if (!stillPending && isStreaming && !isPaused) {
+                engine.resume()
+            }
         }
         return true
     }
@@ -663,6 +1106,7 @@ class DeckController(
                         isStreaming = false
                         isPaused = false
                         pendingSeekMs = null
+                        positionSyncInFlight = false
                         streamGeneration += 1L
                         stateCondition.signalAll()
                         val threadToJoin = streamThread

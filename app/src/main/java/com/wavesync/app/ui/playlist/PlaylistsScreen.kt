@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -42,7 +44,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,7 @@ import com.wavesync.app.ui.components.ConsoleIconButton
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.formatTime
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.tabularDigits
 import kotlinx.coroutines.launch
 
 @Composable
@@ -105,10 +107,11 @@ fun PlaylistsScreen(
                         },
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = WaveSyncColors.DeckA,
+                            containerColor = WaveSyncColors.PrimaryText,
                             contentColor = WaveSyncColors.Background
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Text("+ New Playlist", style = MaterialTheme.typography.labelLarge)
                     }
@@ -180,26 +183,32 @@ fun PlaylistsScreen(
                                         text = "${playlist.trackCount} tracks · " +
                                             formatTime(playlist.totalDurationMs),
                                         color = WaveSyncColors.TextSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodySmall.tabularDigits,
                                         maxLines = 1
                                     )
                                 }
-                                TextButton(onClick = {
-                                    dialogName = playlist.name
-                                    renameTarget = playlist
-                                }) {
+                                TextButton(
+                                    onClick = {
+                                        dialogName = playlist.name
+                                        renameTarget = playlist
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
                                     Text(
                                         text = "Rename",
-                                        color = WaveSyncColors.DeckA,
+                                        color = WaveSyncColors.PrimaryText,
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                 }
-                                TextButton(onClick = {
-                                    scope.launch { repository.deletePlaylist(playlist.id) }
-                                }) {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch { repository.deletePlaylist(playlist.id) }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
                                     Text(
                                         text = "Delete",
-                                        color = WaveSyncColors.Record,
+                                        color = WaveSyncColors.MutedText,
                                         style = MaterialTheme.typography.labelMedium
                                     )
                                 }
@@ -235,7 +244,7 @@ fun PlaylistsScreen(
                             text = "${selectedPlaylist.trackCount} tracks · " +
                                 formatTime(selectedPlaylist.totalDurationMs),
                             color = WaveSyncColors.TextSecondary,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.tabularDigits,
                             maxLines = 1
                         )
                     }
@@ -373,24 +382,30 @@ private fun PlaylistNameDialog(
                 singleLine = true,
                 shape = RoundedCornerShape(10.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = WaveSyncColors.TextPrimary,
-                    unfocusedTextColor = WaveSyncColors.TextPrimary,
-                    focusedBorderColor = WaveSyncColors.DeckA,
+                    focusedTextColor = WaveSyncColors.PrimaryText,
+                    unfocusedTextColor = WaveSyncColors.PrimaryText,
+                    focusedBorderColor = WaveSyncColors.PrimaryText,
                     unfocusedBorderColor = WaveSyncColors.Border,
-                    cursorColor = WaveSyncColors.DeckA,
-                    focusedContainerColor = WaveSyncColors.Surface,
-                    unfocusedContainerColor = WaveSyncColors.Surface
+                    cursorColor = WaveSyncColors.PrimaryText,
+                    focusedContainerColor = WaveSyncColors.Panel,
+                    unfocusedContainerColor = WaveSyncColors.Panel
                 )
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(confirmLabel, color = WaveSyncColors.DeckA)
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(confirmLabel, color = WaveSyncColors.PrimaryText)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = WaveSyncColors.TextPrimary)
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel", color = WaveSyncColors.MutedText)
             }
         }
     )
@@ -435,7 +450,7 @@ private fun PlaylistTrackRow(
                 Text(
                     text = "${track.artist} · ${formatTime(track.durationMs)}",
                     color = WaveSyncColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabularDigits,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -460,24 +475,35 @@ private fun PlaylistTrackRow(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(enabled = canMoveUp, onClick = onMoveUp) {
+            TextButton(
+                enabled = canMoveUp,
+                onClick = onMoveUp,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(
                     text = "Up",
-                    color = if (canMoveUp) WaveSyncColors.TextPrimary else WaveSyncColors.Disabled,
+                    color = if (canMoveUp) WaveSyncColors.PrimaryText else WaveSyncColors.Disabled,
                     style = MaterialTheme.typography.labelMedium
                 )
             }
-            TextButton(enabled = canMoveDown, onClick = onMoveDown) {
+            TextButton(
+                enabled = canMoveDown,
+                onClick = onMoveDown,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(
                     text = "Down",
-                    color = if (canMoveDown) WaveSyncColors.TextPrimary else WaveSyncColors.Disabled,
+                    color = if (canMoveDown) WaveSyncColors.PrimaryText else WaveSyncColors.Disabled,
                     style = MaterialTheme.typography.labelMedium
                 )
             }
-            TextButton(onClick = onRemove) {
+            TextButton(
+                onClick = onRemove,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
                 Text(
                     text = "Remove",
-                    color = WaveSyncColors.Record,
+                    color = WaveSyncColors.MutedText,
                     style = MaterialTheme.typography.labelMedium
                 )
             }
@@ -495,7 +521,7 @@ private fun DeckLoadButton(
     val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(shape)
             .background(accentColor.copy(alpha = 0.14f))
             .border(1.dp, accentColor.copy(alpha = 0.65f), shape)

@@ -18,6 +18,8 @@ class NativeAudioEngine(deckIndex: Int) {
     private external fun isDeckPlaying(handle: Long): Boolean
     private external fun isDeckPaused(handle: Long): Boolean
     private external fun setDeckVolume(handle: Long, volume: Float)
+    private external fun setDeckRate(handle: Long, rate: Float)
+    private external fun getDeckRate(handle: Long): Float
     private external fun setDeckEq(handle: Long, lowDb: Float, midDb: Float, highDb: Float)
     private external fun sendDeckAudioData(handle: Long, samples: FloatArray, offset: Int, length: Int): Int
     private external fun clearDeckBuffer(handle: Long)
@@ -83,6 +85,23 @@ class NativeAudioEngine(deckIndex: Int) {
     fun setVolume(volume: Float) {
         val h = handle
         if (h != 0L) setDeckVolume(h, volume.coerceIn(0f, 1f))
+    }
+
+    fun setRate(rate: Float) {
+        val h = handle
+        if (h != 0L) {
+            val safe = if (rate.isFinite()) {
+                rate.coerceIn(TempoMath.MIN_RATE, TempoMath.MAX_RATE)
+            } else {
+                1.0f
+            }
+            setDeckRate(h, safe)
+        }
+    }
+
+    fun getRate(): Float {
+        val h = handle
+        return if (h != 0L) getDeckRate(h).coerceIn(TempoMath.MIN_RATE, TempoMath.MAX_RATE) else 1.0f
     }
 
     fun setEq(lowDb: Float, midDb: Float, highDb: Float) {

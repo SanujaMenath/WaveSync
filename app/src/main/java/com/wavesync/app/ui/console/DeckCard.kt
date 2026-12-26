@@ -1,21 +1,24 @@
 package com.wavesync.app.ui.console
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -23,24 +26,54 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wavesync.app.audio.DeckController
+import com.wavesync.app.audio.JogMath
 import com.wavesync.app.audio.PlaybackState
+import com.wavesync.app.audio.WaveformMath
 import com.wavesync.app.audio.WaveformView
 import com.wavesync.app.ui.components.ConsoleIconButton
-import com.wavesync.app.ui.components.VolumeKnob
+import com.wavesync.app.ui.components.JogWheel
+import com.wavesync.app.ui.components.VerticalTempoSlider
+import com.wavesync.app.ui.components.VerticalVolumeFader
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.formatTime
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.WaveSyncDimens
+import com.wavesync.app.ui.theme.tabularDigits
+import kotlinx.coroutines.isActive
+import java.util.Locale
 
+/**
+ * Phase 2 landscape deck card:
+ *
+ *  shaded header/track row  ->  waveform (tap/drag seek)  ->  control band
+ *  (vertical tempo fader | circular jog | vertical volume fader)
+ *  ->  5-button transport row.
+ *
+ * The card switches between the full 130dp jog and a 112dp compact jog using
+ * [ConsoleLayoutMath]. Playback, seeking, volume, tempo, jog bend/scrub, cue,
+ * tap-tempo/BPM, sync and EQ/FX access are wired to the real controller.
+ */
 @Composable
 fun DeckCard(
     deck: DeckController,
@@ -52,6 +85,9 @@ fun DeckCard(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onOpenEffects: () -> Unit,
+    onTempoChange: (Float) -> Unit,
+    onTempoReset: () -> Unit,
+    onToggleSync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -67,6 +103,21 @@ fun DeckCard(
         deck.requestWaveform(context)
     }
 
+    // Kick off background BPM/beat-phase analysis when a track is loaded.
+    LaunchedEffect(deck.selectedSong) {
+        deck.requestBpmAnalysis(context)
+    }
+
+    // Frame-driven playhead/jog extrapolation between native source-position
+    // polls. withFrameNanos pauses naturally when Compose is not rendering.
+    LaunchedEffect(playing, deck) {
+        if (playing) {
+            while (isActive) {
+                withFrameNanos { deck.tickPosition() }
+            }
+        }
+    }
+
     val activeFx = buildList {
         if (deck.filterEnabled) {
             add(if (deck.filterMode == 0) "FILTER LP" else "FILTER HP")
@@ -80,17 +131,8 @@ fun DeckCard(
 
     val stateColor: Color = when (state) {
         PlaybackState.PLAYING -> accentColor
-        PlaybackState.PAUSED -> WaveSyncColors.TextPrimary
-        PlaybackState.ERROR -> WaveSyncColors.Record
-        else -> WaveSyncColors.TextSecondary
-    }
-    val stateLabel = when (state) {
-        PlaybackState.IDLE -> "IDLE"
-        PlaybackState.PLAYING -> "PLAYING"
-        PlaybackState.PAUSED -> "PAUSED"
-        PlaybackState.STOPPED -> "STOPPED"
-        PlaybackState.COMPLETED -> "COMPLETED"
-        PlaybackState.ERROR -> "ERROR"
+        PlaybackState.PAUSED -> WaveSyncColors.PrimaryText
+        else -> WaveSyncColors.MutedText
     }
 
     val canPlayPause = hasTrack && state != PlaybackState.IDLE
@@ -105,81 +147,144 @@ fun DeckCard(
         paused -> "Resume ${deck.label}"
         else -> "Play ${deck.label}"
     }
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(12.dp)
+    val deckInitial = if (isDeckA) "A" else "B"
 
     BoxWithConstraints(
         modifier = modifier
             .clip(cardShape)
-            .background(WaveSyncColors.Surface)
+            .background(WaveSyncColors.Panel)
             .border(
                 1.dp,
                 if (playing) accentColor.copy(alpha = 0.6f) else WaveSyncColors.Border,
                 cardShape
             )
     ) {
-        // Landscape-only layout: tighten vertical spacing on shorter screens so
-        // header, track info, knob, waveform and transport all stay visible.
-        val dense = maxHeight < 285.dp || maxWidth < 250.dp
-        val hPad = if (dense) 8.dp else 10.dp
-        val vPad = if (dense) 5.dp else 8.dp
-        val gap = if (dense) 3.dp else 5.dp
-        val knobSize = if (dense) 52.dp else 64.dp
-        val playSize = if (dense) 44.dp else 48.dp
+        val hPad = ConsoleLayoutMath.deckHorizontalPaddingDp(maxWidth.value).dp
+        val vPad = ConsoleLayoutMath.deckVerticalPaddingDp(maxHeight.value).dp
+        val contentGap = ConsoleLayoutMath.contentGapDp(maxHeight.value).dp
+        val jogSize = ConsoleLayoutMath.jogDiameterDp(maxHeight.value).dp
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = hPad, vertical = vPad),
-            verticalArrangement = Arrangement.spacedBy(gap)
+            verticalArrangement = Arrangement.spacedBy(contentGap)
         ) {
-            // Header: deck identity, state, EQ/FX panel trigger.
+            // 1. Deck header: tappable A/B badge (opens the file picker),
+            // track title/status/time block, BPM/Sync tile and FX trigger.
+            // The badge's 48dp touch target overlays the leading edge of the
+            // track block, so the removed separate OPEN button's width is
+            // reclaimed for the track text.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(WaveSyncDimens.DeckHeaderHeight),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(
+                    ConsoleLayoutMath.DECK_HEADER_GAP_DP.dp
+                )
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 28.dp, height = 26.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(accentColor.copy(alpha = 0.16f))
-                        .border(
-                            1.dp,
-                            accentColor.copy(alpha = 0.35f),
-                            RoundedCornerShape(7.dp)
-                        ),
-                    contentAlignment = Alignment.Center
+                        .weight(1f)
+                        .fillMaxHeight()
                 ) {
-                    Text(
-                        text = if (isDeckA) "A" else "B",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = accentColor
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Choose track",
+                                onClick = onPickTrack
+                            )
+                            .padding(
+                                start = ConsoleLayoutMath.DECK_HEADER_TRACK_START_INSET_DP.dp
+                            ),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = if (hasTrack) deck.trackName else "No track loaded",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = if (hasTrack) {
+                                WaveSyncColors.PrimaryText
+                            } else {
+                                WaveSyncColors.MutedText
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(stateColor)
+                            )
+                            Text(
+                                text = when {
+                                    !hasTrack -> "Tap to choose a track"
+                                    deck.trackArtist.isNotBlank() -> deck.trackArtist
+                                    else -> "Local file"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WaveSyncColors.MutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = formatTime(displayPosMs),
+                                style = MaterialTheme.typography.labelSmall.tabularDigits,
+                                color = WaveSyncColors.PrimaryText,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = formatTime(durationMs),
+                                style = MaterialTheme.typography.labelSmall.tabularDigits,
+                                color = WaveSyncColors.MutedText,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    DeckBadgeButton(
+                        initial = deckInitial,
+                        deckLabel = deck.label,
+                        accentColor = accentColor,
+                        onClick = onPickTrack,
+                        modifier = Modifier.align(Alignment.CenterStart)
                     )
                 }
-                Text(
-                    text = deck.label.uppercase(),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = WaveSyncColors.TextPrimary,
-                    maxLines = 1
+
+                BpmSyncControl(
+                    deck = deck,
+                    accentColor = accentColor,
+                    onTapTempo = { deck.registerTapTempo(context) },
+                    onLongPressSync = onToggleSync
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(stateColor)
-                )
-                Text(
-                    text = stateLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = stateColor,
-                    maxLines = 1
-                )
+
                 ConsoleIconButton(
                     icon = WaveIcons.Sliders,
-                    contentDescription = "Open EQ and effects for ${deck.label}",
+                    contentDescription = if (hasProcessing) {
+                        "Open EQ and effects for ${deck.label}, processing active"
+                    } else {
+                        "Open EQ and effects for ${deck.label}"
+                    },
                     onClick = onOpenEffects,
-                    iconTint = if (hasProcessing) accentColor else WaveSyncColors.TextSecondary,
+                    iconTint = if (hasProcessing) {
+                        accentColor
+                    } else {
+                        WaveSyncColors.MutedText
+                    },
                     containerColor = if (hasProcessing) {
                         accentColor.copy(alpha = 0.14f)
                     } else {
@@ -190,141 +295,14 @@ fun DeckCard(
                     } else {
                         WaveSyncColors.Border
                     },
-                    buttonSize = 44.dp,
+                    buttonSize = WaveSyncDimens.MinTouchTarget,
                     iconSize = 20.dp
                 )
             }
 
-            // Track identity + time on the left, 3D rotary volume knob on the right.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (dense) 6.dp else 8.dp)
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = "Choose track",
-                                onClick = onPickTrack
-                            )
-                            .padding(vertical = 1.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = if (hasTrack) deck.trackName else "No track loaded",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (hasTrack) {
-                                    WaveSyncColors.TextPrimary
-                                } else {
-                                    WaveSyncColors.TextSecondary
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Icon(
-                                imageVector = WaveIcons.MusicNote,
-                                contentDescription = null,
-                                tint = WaveSyncColors.TextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = when {
-                                !hasTrack -> "Tap to choose a track"
-                                deck.trackArtist.isNotBlank() -> deck.trackArtist
-                                else -> "Local file"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WaveSyncColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = formatTime(displayPosMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = WaveSyncColors.TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "/",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = WaveSyncColors.TextSecondary
-                        )
-                        Text(
-                            text = formatTime(durationMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = WaveSyncColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1
-                        )
-                    }
-
-                    // Active effect indicators.
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(17.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (activeFx.isEmpty()) {
-                            Text(
-                                text = "NO FX",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = WaveSyncColors.TextSecondary.copy(alpha = 0.7f),
-                                maxLines = 1
-                            )
-                        } else {
-                            activeFx.forEach { label ->
-                                val chipShape = RoundedCornerShape(4.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(chipShape)
-                                        .background(accentColor.copy(alpha = 0.14f))
-                                        .border(1.dp, accentColor.copy(alpha = 0.45f), chipShape)
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = accentColor,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                VolumeKnob(
-                    value = deck.volume,
-                    onValueChange = { deck.updateVolume(it) },
-                    accentColor = accentColor,
-                    contentDescription = "${deck.label} volume",
-                    knobSize = knobSize
-                )
-            }
-
-            // Waveform + tap/drag seek, taking the remaining vertical space.
+            // 2. Waveform with playhead and tap/drag seek. The flexible
+            // container is at least 48dp tall (the touch target) while the
+            // waveform visual itself stays a ~40dp band inside it.
             WaveformView(
                 peaks = deck.waveformData?.peaks,
                 positionMs = displayPosMs,
@@ -338,12 +316,68 @@ fun DeckCard(
                     .weight(1f)
             )
 
-            // Transport controls.
+            // 3. Control band: tempo fader, circular jog, volume fader.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(jogSize),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                VerticalTempoSlider(
+                    valuePercent = deck.tempoPercent,
+                    onValueChange = onTempoChange,
+                    accentColor = accentColor,
+                    contentDescription = "${deck.label} tempo",
+                    enabled = hasTrack,
+                    onReset = onTempoReset,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+
+                JogWheel(
+                    accentColor = accentColor,
+                    deckInitial = deckInitial,
+                    progress = WaveformMath.progressFraction(displayPosMs, durationMs),
+                    rotationDegrees = JogMath.rotationDegrees(displayPosMs),
+                    available = hasTrack,
+                    interactive = hasTrack && (playing || paused),
+                    playing = playing,
+                    contentDescription = "${deck.label} jog wheel",
+                    onScrubStart = { deck.beginJogScrub() },
+                    onScrubDelta = { deltaAngle -> deck.updateJogScrub(deltaAngle) },
+                    onScrubEnd = { deck.endJogScrub() },
+                    onBendChange = { bend -> deck.setJogBend(bend) },
+                    onBendEnd = { deck.clearJogBend() },
+                    modifier = Modifier.size(jogSize)
+                )
+
+                VerticalVolumeFader(
+                    value = deck.volume,
+                    onValueChange = { deck.updateVolume(it) },
+                    accentColor = accentColor,
+                    contentDescription = "${deck.label} volume",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+
+            // 4. Transport: Cue, Prev, Play/Pause, Next, Stop.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(WaveSyncDimens.TransportHeight),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                CueButton(
+                    deck = deck,
+                    accentColor = accentColor,
+                    enabled = hasTrack && state != PlaybackState.IDLE
+                )
+
                 ConsoleIconButton(
                     icon = WaveIcons.SkipBack,
                     contentDescription = "Skip back 10 seconds on ${deck.label}",
@@ -353,16 +387,16 @@ fun DeckCard(
                     enabled = canSkip,
                     containerColor = WaveSyncColors.Elevated,
                     borderColor = WaveSyncColors.Border,
-                    iconTint = WaveSyncColors.TextPrimary,
+                    iconTint = WaveSyncColors.PrimaryText,
                     shape = CircleShape,
-                    buttonSize = 44.dp,
+                    buttonSize = WaveSyncDimens.MinTouchTarget,
                     iconSize = 18.dp
                 )
 
                 val playShape = CircleShape
                 Box(
                     modifier = Modifier
-                        .size(playSize)
+                        .size(WaveSyncDimens.MinTouchTarget)
                         .clip(playShape)
                         .background(
                             if (canPlayPause) accentColor else WaveSyncColors.Elevated
@@ -393,7 +427,7 @@ fun DeckCard(
                         } else {
                             WaveSyncColors.Disabled
                         },
-                        modifier = Modifier.size(if (dense) 22.dp else 24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -409,9 +443,9 @@ fun DeckCard(
                     enabled = canSkip,
                     containerColor = WaveSyncColors.Elevated,
                     borderColor = WaveSyncColors.Border,
-                    iconTint = WaveSyncColors.TextPrimary,
+                    iconTint = WaveSyncColors.PrimaryText,
                     shape = CircleShape,
-                    buttonSize = 44.dp,
+                    buttonSize = WaveSyncDimens.MinTouchTarget,
                     iconSize = 18.dp
                 )
 
@@ -422,12 +456,265 @@ fun DeckCard(
                     enabled = canStop,
                     containerColor = WaveSyncColors.Elevated,
                     borderColor = WaveSyncColors.Border,
-                    iconTint = WaveSyncColors.TextPrimary,
+                    iconTint = WaveSyncColors.PrimaryText,
                     shape = CircleShape,
-                    buttonSize = 44.dp,
+                    buttonSize = WaveSyncDimens.MinTouchTarget,
                     iconSize = 16.dp
                 )
             }
         }
+    }
+}
+
+/**
+ * Compact square deck badge (A/B) with an expanded 48dp touch target.
+ * Tapping it opens the existing Android file picker for this deck. Accent
+ * border/background highlight and ripple indicate the pressed state.
+ */
+@Composable
+private fun DeckBadgeButton(
+    initial: String,
+    deckLabel: String,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val badgeShape = RoundedCornerShape(6.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val indication = LocalIndication.current
+
+    Box(
+        modifier = modifier
+            .size(WaveSyncDimens.MinTouchTarget)
+            .clip(RoundedCornerShape(10.dp))
+            .semantics { contentDescription = "Open track for $deckLabel" }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = indication,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .size(ConsoleLayoutMath.DECK_HEADER_BADGE_VISUAL_DP.dp)
+                .clip(badgeShape)
+                .background(
+                    accentColor.copy(alpha = if (pressed) 0.34f else 0.16f)
+                )
+                .border(
+                    width = 1.dp,
+                    color = accentColor.copy(alpha = if (pressed) 1f else 0.65f),
+                    shape = badgeShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initial,
+                style = MaterialTheme.typography.titleSmall,
+                color = accentColor
+            )
+        }
+    }
+}
+
+/**
+ * BPM / tap-tempo / Sync tile. Tap sets a tap-tempo override; long press
+ * toggles sync for this deck (making it follow the opposite deck). Shows the
+ * detected BPM or "--", the sync state (SYNC / ±8% warning), and keeps a
+ * 48dp touch target. Analysis runs in the background; the tile never blocks
+ * the audio path.
+ */
+@Composable
+private fun BpmSyncControl(
+    deck: DeckController,
+    accentColor: Color,
+    onTapTempo: () -> Unit,
+    onLongPressSync: () -> Unit
+) {
+    val shape = RoundedCornerShape(8.dp)
+    val bpmText = deck.bpm?.let { bpm ->
+        String.format(Locale.US, "%.1f", bpm)
+    } ?: "--"
+    val syncActive = deck.syncEnabled
+    val warning = deck.syncWarning
+    val statusMessage = deck.syncStatusMessage
+    val syncUnavailable = !syncActive && !warning && statusMessage != null
+    val hasTrack = deck.selectedSong != null
+    val borderColor = when {
+        syncActive -> accentColor
+        warning -> WaveSyncColors.WarmLevel
+        else -> WaveSyncColors.Border
+    }
+    val bgColor = when {
+        syncActive -> accentColor.copy(alpha = 0.16f)
+        warning -> WaveSyncColors.WarmLevel.copy(alpha = 0.12f)
+        else -> WaveSyncColors.Elevated
+    }
+    val secondLine = when {
+        syncActive -> "SYNC"
+        warning -> "8%!"
+        syncUnavailable -> "NO BPM"
+        else -> "TAP"
+    }
+    val syncDescription = buildString {
+        append("BPM ")
+        append(bpmText)
+        append(", ")
+        append(
+            when {
+                syncActive -> "sync on"
+                warning -> statusMessage ?: "sync tempo out of range"
+                syncUnavailable -> "sync unavailable: $statusMessage"
+                else -> "sync off"
+            }
+        )
+        append(". Tap for tap-tempo, long press to toggle sync")
+    }
+
+    Box(
+        modifier = Modifier
+            .size(WaveSyncDimens.MinTouchTarget)
+            .clip(shape)
+            .background(bgColor)
+            .border(if (syncActive || warning) 1.dp else 1.dp, borderColor, shape)
+            .pointerInput(deck, hasTrack) {
+                detectTapGestures(
+                    onTap = { if (hasTrack) onTapTempo() },
+                    onLongPress = { if (hasTrack) onLongPressSync() }
+                )
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = syncDescription
+                stateDescription = when {
+                    !hasTrack -> "No track loaded"
+                    syncActive -> "Sync on at $bpmText BPM"
+                    warning -> "Sync warned: ${statusMessage ?: "tempo out of range"}"
+                    syncUnavailable -> "Sync unavailable: ${statusMessage ?: "BPM unavailable"}"
+                    else -> "Sync off at $bpmText BPM"
+                }
+                onClick {
+                    if (hasTrack) onTapTempo()
+                    hasTrack
+                }
+                onLongClick {
+                    if (hasTrack) onLongPressSync()
+                    hasTrack
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = bpmText,
+                style = MaterialTheme.typography.labelSmall.tabularDigits,
+                color = when {
+                    syncActive -> accentColor
+                    warning -> WaveSyncColors.PrimaryText
+                    deck.bpm != null -> WaveSyncColors.PrimaryText
+                    else -> WaveSyncColors.MutedText
+                },
+                maxLines = 1
+            )
+            Text(
+                text = secondLine,
+                style = MaterialTheme.typography.labelSmall,
+                color = when {
+                    syncActive -> accentColor
+                    warning -> WaveSyncColors.WarmLevel
+                    else -> WaveSyncColors.MutedText
+                },
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Cue transport control:
+ *  - press at a paused/stopped position sets/updates the cue point;
+ *  - pressing while playing jumps to the cue point and pauses;
+ *  - pressing and holding while paused at the cue previews from it, release
+ *    pauses and returns exactly to the cue point.
+ * The cue point persists across seek/pause/Stop for the loaded track.
+ */
+@Composable
+private fun CueButton(
+    deck: DeckController,
+    accentColor: Color,
+    enabled: Boolean
+) {
+    val shape = CircleShape
+    val hasCue = deck.cuePointMs != null
+    val previewing = deck.isCuePreviewing
+    val active = enabled && (hasCue || previewing)
+
+    Box(
+        modifier = Modifier
+            .size(WaveSyncDimens.MinTouchTarget)
+            .clip(shape)
+            .background(
+                if (previewing) accentColor.copy(alpha = 0.30f)
+                else if (active) accentColor.copy(alpha = 0.12f)
+                else WaveSyncColors.Elevated
+            )
+            .border(
+                1.dp,
+                when {
+                    previewing -> accentColor
+                    active -> accentColor.copy(alpha = 0.65f)
+                    else -> WaveSyncColors.Border
+                },
+                shape
+            )
+            .pointerInput(enabled, deck) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        deck.cueDown()
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            deck.cueUp()
+                        }
+                    }
+                )
+            }
+            .semantics {
+                role = Role.Button
+                contentDescription = "Cue ${deck.label}"
+                stateDescription = when {
+                    !enabled -> "Unavailable"
+                    previewing -> "Previewing cue point"
+                    deck.cuePointMs != null ->
+                        "Cue set at ${formatTime(deck.cuePointMs ?: 0L)}"
+                    else -> "No cue point"
+                }
+                onClick {
+                    if (enabled) {
+                        deck.cueDown()
+                        deck.cueUp()
+                    }
+                    enabled
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "CUE",
+            style = MaterialTheme.typography.labelSmall.tabularDigits,
+            color = when {
+                previewing -> accentColor
+                active -> WaveSyncColors.PrimaryText
+                else -> WaveSyncColors.Disabled
+            },
+            maxLines = 1
+        )
     }
 }

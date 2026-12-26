@@ -116,16 +116,20 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(deckA.playbackState) {
                     while (deckA.playbackState == PlaybackState.PLAYING) {
                         deckA.pollPlaybackState()
+                        WaveSyncDeckManager.updateSync()
                         delay(100)
                     }
+                    WaveSyncDeckManager.updateSync()
                     WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
                 }
 
                 LaunchedEffect(deckB.playbackState) {
                     while (deckB.playbackState == PlaybackState.PLAYING) {
                         deckB.pollPlaybackState()
+                        WaveSyncDeckManager.updateSync()
                         delay(100)
                     }
+                    WaveSyncDeckManager.updateSync()
                     WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
                 }
 
@@ -158,6 +162,7 @@ class MainActivity : ComponentActivity() {
                         } catch (_: SecurityException) {
                         }
                         deckA.selectTrack(this@MainActivity, uri)
+                        deckA.requestBpmAnalysis(this@MainActivity)
                         WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
                     }
                 }
@@ -172,6 +177,7 @@ class MainActivity : ComponentActivity() {
                         } catch (_: SecurityException) {
                         }
                         deckB.selectTrack(this@MainActivity, uri)
+                        deckB.requestBpmAnalysis(this@MainActivity)
                         WaveSyncPlaybackService.notifyStateChanged(this@MainActivity)
                     }
                 }

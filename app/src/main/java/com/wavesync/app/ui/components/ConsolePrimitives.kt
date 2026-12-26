@@ -58,8 +58,8 @@ fun formatTime(ms: Long): String {
 }
 
 /**
- * Square icon-only console button with a comfortable 44dp minimum touch target
- * and a built-in content description on the icon.
+ * Square icon-only console button with a 48dp minimum touch target and a
+ * built-in content description on the icon.
  */
 @Composable
 fun ConsoleIconButton(
@@ -68,11 +68,11 @@ fun ConsoleIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    iconTint: Color = WaveSyncColors.TextPrimary,
+    iconTint: Color = WaveSyncColors.PrimaryText,
     containerColor: Color = WaveSyncColors.Elevated,
     borderColor: Color = WaveSyncColors.Border,
     shape: Shape = RoundedCornerShape(10.dp),
-    buttonSize: Dp = 44.dp,
+    buttonSize: Dp = 48.dp,
     iconSize: Dp = 22.dp
 ) {
     val tint = if (enabled) iconTint else WaveSyncColors.Disabled
@@ -99,7 +99,7 @@ fun ConsoleIconButton(
 }
 
 /**
- * Slim, clean custom horizontal slider with a 42dp touch height, direct
+ * Slim, clean custom horizontal slider with a 48dp touch height, direct
  * tap/drag interaction, and accessibility progress semantics.
  */
 @Composable
@@ -108,7 +108,7 @@ fun WaveSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     range: ClosedFloatingPointRange<Float> = 0f..1f,
-    accentColor: Color = WaveSyncColors.DeckA,
+    accentColor: Color = WaveSyncColors.PrimaryText,
     enabled: Boolean = true,
     accessibilityLabel: String? = null
 ) {
@@ -122,7 +122,7 @@ fun WaveSlider(
 
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(48.dp)
             .semantics {
                 if (accessibilityLabel != null) {
                     contentDescription = accessibilityLabel
@@ -469,13 +469,13 @@ fun ConsoleChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = WaveSyncColors.DeckA,
+    accentColor: Color = WaveSyncColors.PrimaryText,
     enabled: Boolean = true
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = modifier
-            .height(36.dp)
+            .height(48.dp)
             .clip(shape)
             .background(if (selected) accentColor.copy(alpha = 0.14f) else WaveSyncColors.Elevated)
             .border(1.dp, if (selected) accentColor else WaveSyncColors.Border, shape)

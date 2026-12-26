@@ -28,10 +28,10 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.tabularDigits
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -64,6 +64,8 @@ fun VolumeKnob(
     val latestValue = rememberUpdatedState(value)
     val fraction = value.coerceIn(0f, 1f)
     val percent = (fraction * 100f).roundToInt()
+    // Never let a caller shrink the rotary knob below the 48dp touch target.
+    val effectiveKnobSize = knobSize.coerceAtLeast(48.dp)
 
     Column(
         modifier = modifier,
@@ -71,7 +73,7 @@ fun VolumeKnob(
     ) {
         Box(
             modifier = Modifier
-                .size(knobSize)
+                .size(effectiveKnobSize)
                 .semantics {
                     this.contentDescription = contentDescription
                     stateDescription = "$percent percent"
@@ -282,9 +284,8 @@ fun VolumeKnob(
         if (showValue) {
             Text(
                 text = String.format(Locale.US, "%d%%", percent),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.tabularDigits,
                 color = if (enabled) accentColor else WaveSyncColors.Disabled,
-                fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 modifier = Modifier.padding(top = 1.dp)
             )

@@ -45,14 +45,15 @@ import com.wavesync.app.ui.components.VerticalEqFader
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.WaveSlider
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.tabularDigits
 import java.util.Locale
 
 /**
- * V2 opaque EQ & effects panel for one deck. Rendered as an in-tree overlay
- * above the console with a solid #14181F surface and #2A313D borders, so no
- * console content or transparency bleeds through. Values live on each deck's
- * controller, so settings persist across open/close and Decks A/B stay
- * independent.
+ * EQ & effects panel for one deck. Rendered as an in-tree overlay above the
+ * console on the opaque [WaveSyncColors.Panel] surface with
+ * [WaveSyncColors.Border] borders, so no console content or transparency
+ * bleeds through. Values live on each deck's controller, so settings persist
+ * across open/close and Decks A/B stay independent.
  */
 @Composable
 fun DeckEffectsOverlay(
@@ -325,8 +326,8 @@ private fun CloseButton(onDismiss: () -> Unit) {
         onClick = onDismiss,
         containerColor = WaveSyncColors.Elevated,
         borderColor = WaveSyncColors.Border,
-        iconTint = WaveSyncColors.TextPrimary,
-        buttonSize = 44.dp,
+        iconTint = WaveSyncColors.PrimaryText,
+        buttonSize = 48.dp,
         iconSize = 20.dp
     )
 }
@@ -340,7 +341,7 @@ private fun PanelTextButton(
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
-            .height(44.dp)
+            .height(48.dp)
             .clip(shape)
             .background(WaveSyncColors.Elevated)
             .border(1.dp, WaveSyncColors.Border, shape)
@@ -386,7 +387,7 @@ private fun EqSection(
             accentColor = accentColor
         )
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val faderWidth = ((maxWidth - 6.dp) / 3f).coerceIn(36.dp, 56.dp)
+            val faderWidth = ((maxWidth - 6.dp) / 3f).coerceIn(48.dp, 56.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -699,9 +700,10 @@ private fun FxSliderRow(
             )
             Text(
                 text = valueText,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.tabularDigits.copy(
+                    fontFamily = FontFamily.Monospace
+                ),
                 color = accentColor,
-                fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
         }
