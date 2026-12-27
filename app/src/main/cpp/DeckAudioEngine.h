@@ -7,7 +7,7 @@
 
 #include "DeckEffects.h"
 #include "SpscRingBuffer.h"
-#include "ThreeBandEQ.h"
+#include "FiveBandEQ.h"
 
 class DeckAudioEngine {
 public:
@@ -32,7 +32,9 @@ public:
 
     void setEqGains(
             float lowDb,
+            float lowMidDb,
             float midDb,
+            float highMidDb,
             float highDb
     ) noexcept;
 
@@ -128,7 +130,7 @@ private:
 
     SpscRingBuffer ringBuffer_;
 
-    ThreeBandEQ eq_;
+    FiveBandEQ eq_;
     DeckEffects effects_;
 
     std::atomic<bool> playing_{false};

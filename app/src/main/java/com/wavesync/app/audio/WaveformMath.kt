@@ -19,6 +19,21 @@ object WaveformMath {
         return (x / width).coerceIn(0f, 1f)
     }
 
+    /**
+     * Maps a relative horizontal drag starting from an existing slider value.
+     * Touch-down does not jump the value; only the drag delta moves it.
+     */
+    fun draggedFraction(
+        startFraction: Float,
+        deltaX: Float,
+        usableWidth: Float
+    ): Float {
+        if (!startFraction.isFinite()) return 0f
+        val start = startFraction.coerceIn(0f, 1f)
+        if (!deltaX.isFinite() || !usableWidth.isFinite() || usableWidth <= 0f) return start
+        return (start + deltaX / usableWidth).coerceIn(0f, 1f)
+    }
+
     fun positionMsForFraction(fraction: Float, durationMs: Long): Long {
         if (durationMs <= 0L) return 0L
         if (!fraction.isFinite()) return 0L

@@ -154,7 +154,7 @@ class WaveSyncPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        WaveSyncDeckManager.ensureInitialized()
+        WaveSyncDeckManager.ensureInitialized(applicationContext)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         createNotificationChannel()
 

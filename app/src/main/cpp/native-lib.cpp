@@ -53,6 +53,16 @@ namespace {
         return (it != reg.decks.end()) ? it->second : nullptr;
     }
 
+    size_t findDeckSlot(jlong handle) {
+        auto& reg = registry();
+
+        std::lock_guard<std::mutex> lock(reg.mutex);
+
+        auto it = reg.deckSlots.find(handle);
+
+        return (it != reg.deckSlots.end()) ? it->second : static_cast<size_t>(-1);
+    }
+
 } // namespace
 
 extern "C"
@@ -268,16 +278,20 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_com_wavesync_app_audio_NativeAudioEngine_setDeckEq(
         JNIEnv* /* env */,
-jobject /* this */,
-jlong handle,
+        jobject /* this */,
+        jlong handle,
         jfloat lowDb,
-jfloat midDb,
+        jfloat lowMidDb,
+        jfloat midDb,
+        jfloat highMidDb,
         jfloat highDb) {
 
 if (auto deck = findDeck(handle)) {
 deck->setEqGains(
 static_cast<float>(lowDb),
+static_cast<float>(lowMidDb),
 static_cast<float>(midDb),
+static_cast<float>(highMidDb),
 static_cast<float>(highDb)
 );
 }
@@ -686,6 +700,24 @@ Java_com_wavesync_app_audio_NativeAudioEngine_isMasterLimiterActive(
         jobject /* this */) {
 
     return registry().mixer.isLimiterActive() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C"
+JNIEXPORT jfloat JNICALL
+Java_com_wavesync_app_audio_NativeAudioEngine_consumeDeckLimiterReductionDb(
+        JNIEnv* /* env */,
+        jobject /* this */,
+        jlong handle) {
+
+    const size_t slot = findDeckSlot(handle);
+
+    if (slot >= 2u) {
+        return 0.0f;
+    }
+
+    return static_cast<jfloat>(
+            registry().mixer.consumeDeckGainReductionDb(slot)
+    );
 }
 
 // ============================================================
