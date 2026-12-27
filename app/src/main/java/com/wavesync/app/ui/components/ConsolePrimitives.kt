@@ -6,14 +6,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
@@ -43,7 +47,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wavesync.app.audio.WaveformMath
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.tabularDigits
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 fun formatTime(ms: Long): String {
     val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
@@ -201,7 +208,11 @@ fun WaveSlider(
 }
 
 /**
- * Prominent recessed-groove crossfader. 0 = Deck A only, 1 = Deck B only.
+ * Prominent recessed-groove crossfader with a 50% center detent and A/B
+ * balance readout. 0 = Deck A only, 1 = Deck B only.
+ *
+ * Touch-down never jumps the value: dragging moves relative to the value at
+ * the start of the gesture so an incidental touch cannot hard-pan the mix.
  */
 @Composable
 fun Crossfader(
@@ -211,117 +222,191 @@ fun Crossfader(
 ) {
     val latestOnValueChange = rememberUpdatedState(onValueChange)
     val fraction = value.coerceIn(0f, 1f)
+    val latestFraction = rememberUpdatedState(fraction)
+    val bPercent = (fraction * 100f).roundToInt().coerceIn(0, 100)
+    val aPercent = 100 - bPercent
 
-    Box(
-        modifier = modifier
-            .height(50.dp)
-            .semantics {
-                contentDescription = "Crossfader"
-                stateDescription = "Deck A ${((1f - fraction) * 100).toInt()} percent, " +
-                    "Deck B ${(fraction * 100).toInt()} percent"
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                setProgress { target ->
-                    latestOnValueChange.value(target.coerceIn(0f, 1f))
-                    true
-                }
-            }
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val thumbWidth = 30.dp.toPx()
-                    fun emit(x: Float) {
-                        val usable = (size.width - thumbWidth).coerceAtLeast(1f)
-                        val f = WaveformMath.fractionForX(x - thumbWidth / 2f, usable)
-                        latestOnValueChange.value(f)
-                    }
-                    emit(down.position.x)
-                    down.consume()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                            ?: event.changes.firstOrNull()
-                        if (change == null) break
-                        emit(change.position.x)
-                        val pressed = change.pressed
-                        change.consume()
-                        if (!pressed) break
-                    }
-                }
-            }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val centerY = size.height / 2f
-            val thumbWidth = 30.dp.toPx()
-            val thumbHeight = 38.dp.toPx()
-            val travel = (size.width - thumbWidth).coerceAtLeast(0f)
-            val thumbLeft = travel * fraction
-            val thumbTop = centerY - thumbHeight / 2f
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .semantics {
+                    contentDescription = "Crossfader"
+                    stateDescription = "Deck A $aPercent percent, " +
+                        "Deck B $bPercent percent"
+                    progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                    setProgress { target ->
+                        latestOnValueChange.value(target.coerceIn(0f, 1f))
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startFraction = latestFraction.value
+                        val downX = down.position.x
+                        val thumbWidth = 30.dp.toPx()
+                        val usable = (size.width - thumbWidth).coerceAtLeast(1f)
+                        down.consume()
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (change == null) break
+                            val target = WaveformMath.draggedFraction(
+                                startFraction = startFraction,
+                                deltaX = change.position.x - downX,
+                                usableWidth = usable
+                            )
+                            latestOnValueChange.value(target)
+                            val pressed = change.pressed
+                            change.consume()
+                            if (!pressed) break
+                        }
+                    }
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val centerY = size.height / 2f
+                val thumbWidth = 30.dp.toPx()
+                val thumbHeight = 38.dp.toPx()
+                val travel = (size.width - thumbWidth).coerceAtLeast(0f)
+                val thumbLeft = travel * fraction
+                val thumbTop = centerY - thumbHeight / 2f
 
-            val grooveHeight = 12.dp.toPx()
-            val grooveTop = centerY - grooveHeight / 2f
-            val rimInset = 1.dp.toPx()
-            val grooveRadius = CornerRadius(grooveHeight / 2f, grooveHeight / 2f)
+                val grooveHeight = 12.dp.toPx()
+                val grooveTop = centerY - grooveHeight / 2f
+                val rimInset = 1.dp.toPx()
+                val grooveRadius = CornerRadius(grooveHeight / 2f, grooveHeight / 2f)
 
-            // Subtle rim around the recessed dark groove.
-            drawRoundRect(
-                color = WaveSyncColors.Border.copy(alpha = 0.55f),
-                topLeft = Offset(0f, grooveTop - rimInset),
-                size = Size(size.width, grooveHeight + rimInset * 2f),
-                cornerRadius = CornerRadius(grooveHeight / 2f + rimInset)
-            )
-            drawRoundRect(
-                color = WaveSyncColors.Background,
-                topLeft = Offset(0f, grooveTop),
-                size = Size(size.width, grooveHeight),
-                cornerRadius = grooveRadius
-            )
-            // Inner top shadow line reinforces the recessed look.
-            drawLine(
-                color = WaveSyncColors.Border.copy(alpha = 0.75f),
-                start = Offset(5.dp.toPx(), grooveTop + 2.dp.toPx()),
-                end = Offset(size.width - 5.dp.toPx(), grooveTop + 2.dp.toPx()),
-                strokeWidth = 1.dp.toPx()
-            )
-            // Center tick marker.
-            val tickX = size.width * 0.5f
-            drawLine(
-                color = WaveSyncColors.Border,
-                start = Offset(tickX, centerY - 3.dp.toPx()),
-                end = Offset(tickX, centerY + 3.dp.toPx()),
-                strokeWidth = 1.dp.toPx()
-            )
+                // Subtle rim around the recessed dark groove.
+                drawRoundRect(
+                    color = WaveSyncColors.Border.copy(alpha = 0.55f),
+                    topLeft = Offset(0f, grooveTop - rimInset),
+                    size = Size(size.width, grooveHeight + rimInset * 2f),
+                    cornerRadius = CornerRadius(grooveHeight / 2f + rimInset)
+                )
+                drawRoundRect(
+                    color = WaveSyncColors.Background,
+                    topLeft = Offset(0f, grooveTop),
+                    size = Size(size.width, grooveHeight),
+                    cornerRadius = grooveRadius
+                )
+                // Inner top shadow line reinforces the recessed look.
+                drawLine(
+                    color = WaveSyncColors.Border.copy(alpha = 0.75f),
+                    start = Offset(5.dp.toPx(), grooveTop + 2.dp.toPx()),
+                    end = Offset(size.width - 5.dp.toPx(), grooveTop + 2.dp.toPx()),
+                    strokeWidth = 1.dp.toPx()
+                )
+                // Visible center detent at the balanced 50% position. The
+                // short outer notches remain visible even when the thumb
+                // covers the groove at center.
+                val detentX = size.width * 0.5f
+                val detentColor = WaveSyncColors.TextSecondary.copy(alpha = 0.9f)
+                drawLine(
+                    color = detentColor,
+                    start = Offset(detentX, centerY - 9.dp.toPx()),
+                    end = Offset(detentX, centerY + 9.dp.toPx()),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = detentColor.copy(alpha = 0.65f),
+                    start = Offset(detentX, 1.dp.toPx()),
+                    end = Offset(detentX, 4.dp.toPx()),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = detentColor.copy(alpha = 0.65f),
+                    start = Offset(detentX, size.height - 4.dp.toPx()),
+                    end = Offset(detentX, size.height - 1.dp.toPx()),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
 
-            // Visible thumb.
-            val thumbRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-            drawRoundRect(
-                color = WaveSyncColors.Border,
-                topLeft = Offset(thumbLeft, thumbTop),
-                size = Size(thumbWidth, thumbHeight),
-                cornerRadius = thumbRadius
-            )
-            val inset = 1.dp.toPx()
-            drawRoundRect(
-                color = WaveSyncColors.TextPrimary,
-                topLeft = Offset(thumbLeft + inset, thumbTop + inset),
-                size = Size(thumbWidth - inset * 2f, thumbHeight - inset * 2f),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-            )
-            val accent = if (fraction < 0.5f) WaveSyncColors.DeckA else WaveSyncColors.DeckB
-            val gripX = thumbLeft + thumbWidth / 2f
-            drawLine(
-                color = accent,
-                start = Offset(gripX, centerY - 8.dp.toPx()),
-                end = Offset(gripX, centerY + 8.dp.toPx()),
-                strokeWidth = 2.5.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+                // Visible thumb.
+                val thumbRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                drawRoundRect(
+                    color = WaveSyncColors.Border,
+                    topLeft = Offset(thumbLeft, thumbTop),
+                    size = Size(thumbWidth, thumbHeight),
+                    cornerRadius = thumbRadius
+                )
+                val inset = 1.dp.toPx()
+                drawRoundRect(
+                    color = WaveSyncColors.TextPrimary,
+                    topLeft = Offset(thumbLeft + inset, thumbTop + inset),
+                    size = Size(thumbWidth - inset * 2f, thumbHeight - inset * 2f),
+                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                )
+                val accent = if (fraction < 0.5f) WaveSyncColors.DeckA else WaveSyncColors.DeckB
+                val gripX = thumbLeft + thumbWidth / 2f
+                drawLine(
+                    color = accent,
+                    start = Offset(gripX, centerY - 8.dp.toPx()),
+                    end = Offset(gripX, centerY + 8.dp.toPx()),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // Compact A/B balance readout; the crossfader semantics already
+        // announce these percentages to accessibility services.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clearAndSetSemantics { },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(WaveSyncColors.DeckA)
+                )
+                Text(
+                    text = "A $aPercent%",
+                    style = MaterialTheme.typography.labelSmall.tabularDigits,
+                    color = WaveSyncColors.DeckA,
+                    maxLines = 1
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "$bPercent% B",
+                    style = MaterialTheme.typography.labelSmall.tabularDigits,
+                    color = WaveSyncColors.DeckB,
+                    maxLines = 1
+                )
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(WaveSyncColors.DeckB)
+                )
+            }
         }
     }
 }
 
 /**
- * Vertical EQ fader with a recessed groove. Used inside the collapsible EQ and
- * effects panel.
+ * Vertical EQ fader with a recessed groove, live dB readout and optional
+ * double-tap band reset. Used inside the five-band EQ and effects panel.
  */
 @Composable
 fun VerticalEqFader(
@@ -332,9 +417,12 @@ fun VerticalEqFader(
     modifier: Modifier = Modifier,
     range: ClosedFloatingPointRange<Float> = -12f..12f,
     faderWidth: Dp = 56.dp,
-    faderHeight: Dp = 104.dp
+    faderHeight: Dp = 104.dp,
+    frequencyLabel: String? = null,
+    onDoubleTap: (() -> Unit)? = null
 ) {
     val latestOnValueChange = rememberUpdatedState(onValueChange)
+    val latestOnDoubleTap = rememberUpdatedState(onDoubleTap)
     val span = range.endInclusive - range.start
     val fraction = if (span > 0f) {
         ((valueDb - range.start) / span).coerceIn(0f, 1f)
@@ -352,7 +440,11 @@ fun VerticalEqFader(
                 .size(width = faderWidth, height = faderHeight)
                 .semantics {
                     contentDescription = "$label EQ"
-                    stateDescription = "$dbText decibels"
+                    stateDescription = if (latestOnDoubleTap.value != null) {
+                        "$dbText decibels, double tap to reset band"
+                    } else {
+                        "$dbText decibels"
+                    }
                     progressBarRangeInfo = ProgressBarRangeInfo(valueDb, range)
                     setProgress { target ->
                         latestOnValueChange.value(target.coerceIn(range.start, range.endInclusive))
@@ -360,25 +452,51 @@ fun VerticalEqFader(
                     }
                 }
                 .pointerInput(range) {
+                    var lastTapTimeNanos = 0L
+                    var lastTapY = 0f
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val downY = down.position.y
                         val topInset = 10.dp.toPx()
                         val usable = (size.height - topInset * 2f).coerceAtLeast(1f)
+                        val touchSlop = 4.dp.toPx()
+                        val doubleTapWindowNanos = 300L * 1_000_000L
+                        val doubleTapSlop = 24.dp.toPx()
+
                         fun emit(y: Float) {
                             val f = 1f - WaveformMath.fractionForX(y - topInset, usable)
                             latestOnValueChange.value(range.start + f * span)
                         }
-                        emit(down.position.y)
+
+                        var moved = false
                         down.consume()
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id }
                                 ?: event.changes.firstOrNull()
                             if (change == null) break
-                            emit(change.position.y)
+                            if (abs(change.position.y - downY) > touchSlop) moved = true
+                            if (moved) emit(change.position.y)
                             val pressed = change.pressed
                             change.consume()
                             if (!pressed) break
+                        }
+
+                        if (!moved) {
+                            val now = System.nanoTime()
+                            val isDoubleTap = latestOnDoubleTap.value != null &&
+                                now - lastTapTimeNanos <= doubleTapWindowNanos &&
+                                abs(downY - lastTapY) <= doubleTapSlop
+                            if (isDoubleTap) {
+                                latestOnDoubleTap.value?.invoke()
+                                lastTapTimeNanos = 0L
+                            } else {
+                                emit(downY)
+                                lastTapTimeNanos = now
+                                lastTapY = downY
+                            }
+                        } else {
+                            lastTapTimeNanos = 0L
                         }
                     }
                 }
@@ -457,6 +575,14 @@ fun VerticalEqFader(
             color = WaveSyncColors.TextSecondary,
             maxLines = 1
         )
+        if (frequencyLabel != null) {
+            Text(
+                text = frequencyLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = WaveSyncColors.MutedText,
+                maxLines = 1
+            )
+        }
     }
 }
 

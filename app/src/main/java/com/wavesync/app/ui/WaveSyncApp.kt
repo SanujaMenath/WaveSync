@@ -81,7 +81,9 @@ fun WaveSyncApp(
     onResumeRecording: () -> Unit,
     onStopRecording: () -> Unit,
     spectrumState: MasterSpectrumState,
-    limiterActive: Boolean
+    limiterActive: Boolean,
+    limiterGainReductionA: Float,
+    limiterGainReductionB: Float
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -141,6 +143,8 @@ fun WaveSyncApp(
                     recorder = recorder,
                     spectrumState = spectrumState,
                     limiterActive = limiterActive,
+                    limiterGainReductionA = limiterGainReductionA,
+                    limiterGainReductionB = limiterGainReductionB,
                     onPickTrackA = onPickTrackA,
                     onPickTrackB = onPickTrackB,
                     onStartRecording = onStartRecording,

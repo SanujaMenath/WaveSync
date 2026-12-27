@@ -41,7 +41,6 @@ import com.wavesync.app.audio.DeckController
 import com.wavesync.app.audio.EffectParams
 import com.wavesync.app.ui.components.ConsoleChip
 import com.wavesync.app.ui.components.ConsoleIconButton
-import com.wavesync.app.ui.components.VerticalEqFader
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.WaveSlider
 import com.wavesync.app.ui.theme.WaveSyncColors
@@ -105,115 +104,42 @@ fun DeckEffectsOverlay(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    val fiveColumns = maxWidth >= 720.dp
-                    val fourColumns = maxWidth >= 540.dp
-                    val twoColumns = maxWidth >= 400.dp
+                    val sideBySide = maxWidth >= 840.dp
+                    val scrollPadding = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        when {
-                            fiveColumns -> Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    EqSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FilterSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    EchoSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ReverbSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FlangerSection(deck, accentColor)
-                                }
-                            }
-
-                            fourColumns -> Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    EqSection(deck, accentColor)
-                                    FilterSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    EchoSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ReverbSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FlangerSection(deck, accentColor)
-                                }
-                            }
-
-                            twoColumns -> Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    EqSection(deck, accentColor)
-                                    FilterSection(deck, accentColor)
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    EchoSection(deck, accentColor)
-                                    ReverbSection(deck, accentColor)
-                                    FlangerSection(deck, accentColor)
-                                }
-                            }
-
-                            else -> Column(
-                                modifier = Modifier.fillMaxWidth(),
+                    if (sideBySide) {
+                        Row(
+                            modifier = scrollPadding,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1.35f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                EqSection(deck, accentColor)
-                                FilterSection(deck, accentColor)
-                                EchoSection(deck, accentColor)
-                                ReverbSection(deck, accentColor)
-                                FlangerSection(deck, accentColor)
+                                DeckEqPanel(deck, accentColor)
                             }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                EffectsSections(deck, accentColor, columns = 2)
+                            }
+                        }
+                    } else {
+                        val columns = when {
+                            maxWidth >= 540.dp -> 4
+                            maxWidth >= 400.dp -> 2
+                            else -> 1
+                        }
+                        Column(
+                            modifier = scrollPadding,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DeckEqPanel(deck, accentColor)
+                            EffectsSections(deck, accentColor, columns)
                         }
                     }
                 }
@@ -376,48 +302,70 @@ private fun SectionCard(
 }
 
 @Composable
-private fun EqSection(
+private fun EffectsSections(
     deck: DeckController,
-    accentColor: Color
+    accentColor: Color,
+    columns: Int
 ) {
-    SectionCard {
-        SectionTitle(
-            title = "3-BAND EQ",
-            subtitle = "±12 dB",
-            accentColor = accentColor
-        )
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val faderWidth = ((maxWidth - 6.dp) / 3f).coerceIn(48.dp, 56.dp)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.Top
+    when (columns) {
+        4 -> Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                VerticalEqFader(
-                    label = "LOW",
-                    valueDb = deck.eqLowDb,
-                    onValueChange = { deck.updateEq(lowDb = it) },
-                    accentColor = accentColor,
-                    faderWidth = faderWidth,
-                    faderHeight = 96.dp
-                )
-                VerticalEqFader(
-                    label = "MID",
-                    valueDb = deck.eqMidDb,
-                    onValueChange = { deck.updateEq(midDb = it) },
-                    accentColor = accentColor,
-                    faderWidth = faderWidth,
-                    faderHeight = 96.dp
-                )
-                VerticalEqFader(
-                    label = "HIGH",
-                    valueDb = deck.eqHighDb,
-                    onValueChange = { deck.updateEq(highDb = it) },
-                    accentColor = accentColor,
-                    faderWidth = faderWidth,
-                    faderHeight = 96.dp
-                )
+                FilterSection(deck, accentColor)
             }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EchoSection(deck, accentColor)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ReverbSection(deck, accentColor)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FlangerSection(deck, accentColor)
+            }
+        }
+
+        2 -> Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterSection(deck, accentColor)
+                EchoSection(deck, accentColor)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ReverbSection(deck, accentColor)
+                FlangerSection(deck, accentColor)
+            }
+        }
+
+        else -> Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterSection(deck, accentColor)
+            EchoSection(deck, accentColor)
+            ReverbSection(deck, accentColor)
+            FlangerSection(deck, accentColor)
         }
     }
 }
@@ -587,39 +535,6 @@ private fun FlangerSection(
             range = EffectParams.MIN_MIX..EffectParams.MAX_MIX,
             accentColor = accentColor,
             onValueChange = { deck.updateFlanger(mix = it) }
-        )
-    }
-}
-
-@Composable
-private fun SectionTitle(
-    title: String,
-    subtitle: String,
-    accentColor: Color
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(accentColor)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = WaveSyncColors.TextPrimary,
-            maxLines = 1
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = WaveSyncColors.TextSecondary,
-            maxLines = 1
         )
     }
 }

@@ -139,6 +139,9 @@ AudioMixerEngine::AudioMixerEngine() {
     for (auto& deck : decks_) {
         deck.store(nullptr, std::memory_order_relaxed);
     }
+    for (auto& reduction : deckGainReductionDb_) {
+        reduction.store(0.0f, std::memory_order_relaxed);
+    }
 
     errorGate().attach(this);
 
@@ -660,6 +663,10 @@ void AudioMixerEngine::stopStream() {
     waitForCallbackReaders();
 
     limiterEnvelope_ = 0.0f;
+    for (size_t d = 0; d < MAX_DECKS; ++d) {
+        deckLimiters_[d].reset();
+        deckGainReductionDb_[d].store(0.0f, std::memory_order_release);
+    }
 
     limiterActive_.store(false, std::memory_order_release);
     peakLevel_.store(0.0f, std::memory_order_release);
@@ -795,6 +802,10 @@ void AudioMixerEngine::setDeck(
     // Wait outside the audio callback until no callback can use the old deck.
     waitForCallbackReaders();
 
+    // Per-deck limiter state is audio-callback-owned; safe to clear now.
+    deckLimiters_[index].reset();
+    deckGainReductionDb_[index].store(0.0f, std::memory_order_release);
+
     // Publish the new pointer only after the old pointer is safe.
     decks_[index].store(deck, std::memory_order_seq_cst);
 }
@@ -819,6 +830,16 @@ float AudioMixerEngine::consumePeakLevel() noexcept {
 
 bool AudioMixerEngine::isLimiterActive() const noexcept {
     return limiterActive_.load(std::memory_order_acquire);
+}
+
+float AudioMixerEngine::consumeDeckGainReductionDb(size_t deckIndex) noexcept {
+    if (deckIndex >= MAX_DECKS) {
+        return 0.0f;
+    }
+    return deckGainReductionDb_[deckIndex].exchange(
+            0.0f,
+            std::memory_order_acq_rel
+    );
 }
 
 size_t AudioMixerEngine::readSpectrumSamples(
@@ -1037,6 +1058,7 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
     size_t frameOffset = 0;
     float blockPeak = 0.0f;
     bool blockLimited = false;
+    std::array<float, MAX_DECKS> deckBlockGr{};
 
     while (frameOffset < totalFrames) {
         const size_t chunkFrames =
@@ -1077,6 +1099,14 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
                     deck->processEqStereo(left, right);
                     deck->processEffectsStereo(left, right);
 
+                    // Per-deck stereo-linked safety limiter sits after
+                    // EQ/effects and before deck volume and crossfader.
+                    const float grDb =
+                            deckLimiters_[d].processStereo(left, right);
+                    if (grDb > deckBlockGr[d]) {
+                        deckBlockGr[d] = grDb;
+                    }
+
                     currentGain +=
                             (targetGain - currentGain) *
                             GAIN_SMOOTH_COEFF;
@@ -1085,13 +1115,26 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
                     output[offset + i + 1] += right * currentGain;
                 }
             } else {
+                // Unexpected mono layout: process through the same
+                // stereo-linked detector so gain reduction stays identical.
                 for (size_t i = 0; i < readCount; ++i) {
+                    float left = scratchBuffer_[i];
+                    float right = left;
+
+                    deck->processEqStereo(left, right);
+                    deck->processEffectsStereo(left, right);
+
+                    const float grDb =
+                            deckLimiters_[d].processStereo(left, right);
+                    if (grDb > deckBlockGr[d]) {
+                        deckBlockGr[d] = grDb;
+                    }
+
                     currentGain +=
                             (targetGain - currentGain) *
                             GAIN_SMOOTH_COEFF;
 
-                    output[offset + i] +=
-                            scratchBuffer_[i] * currentGain;
+                    output[offset + i] += left * currentGain;
                 }
             }
 
@@ -1137,6 +1180,20 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
         }
 
         frameOffset += chunkFrames;
+    }
+
+    for (size_t d = 0; d < MAX_DECKS; ++d) {
+        float previousGr = deckGainReductionDb_[d].load(
+                std::memory_order_relaxed
+        );
+        while (deckBlockGr[d] > previousGr &&
+               !deckGainReductionDb_[d].compare_exchange_weak(
+                       previousGr,
+                       deckBlockGr[d],
+                       std::memory_order_release,
+                       std::memory_order_relaxed
+               )) {
+        }
     }
 
     float previousPeak =

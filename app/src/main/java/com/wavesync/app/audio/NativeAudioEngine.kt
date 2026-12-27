@@ -35,6 +35,7 @@ class NativeAudioEngine(deckIndex: Int) {
     private external fun getDeckPositionMs(handle: Long): Long
     private external fun setDeckBasePositionMs(handle: Long, positionMs: Long)
     private external fun resetDeckPosition(handle: Long)
+    private external fun consumeDeckLimiterReductionDb(handle: Long): Float
 
     // Shared mixer/master controls
     external fun setCrossfader(position: Float)
@@ -167,6 +168,12 @@ class NativeAudioEngine(deckIndex: Int) {
     fun resetPosition() {
         val h = handle
         if (h != 0L) resetDeckPosition(h)
+    }
+
+    /** Consumes the maximum per-deck safety limiter gain reduction in dB. */
+    fun consumeDeckLimiterReductionDb(): Float {
+        val h = handle
+        return if (h != 0L) consumeDeckLimiterReductionDb(h).coerceAtLeast(0f) else 0f
     }
 
     fun setFilter(enabled: Boolean, mode: Int, cutoffNorm: Float) {

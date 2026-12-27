@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "DeckAudioEngine.h"
+#include "DeckLimiter.h"
 
 class AudioMixerEngine : public oboe::AudioStreamDataCallback,
                          public oboe::AudioStreamErrorCallback {
@@ -45,6 +46,10 @@ public:
 
     float consumePeakLevel() noexcept;
     bool isLimiterActive() const noexcept;
+
+    // Consumes the maximum per-deck safety limiter gain reduction (in dB,
+    // positive) observed since the last read by the non-audio UI thread.
+    float consumeDeckGainReductionDb(size_t deckIndex) noexcept;
 
     // Lock-free tap of the final (post-limiter) stereo master mix for the
     // spectrum analyzer. Call from one non-realtime consumer thread only.
@@ -178,6 +183,7 @@ private:
 
     std::atomic<float> peakLevel_{0.0f};
     std::atomic<bool> limiterActive_{false};
+    std::array<std::atomic<float>, MAX_DECKS> deckGainReductionDb_{};
 
     static constexpr size_t RECORD_BUFFER_CAPACITY = 1 << 19;
     static constexpr size_t SPECTRUM_BUFFER_CAPACITY = 1 << 14;
@@ -193,6 +199,10 @@ private:
     std::atomic<uint32_t> captureWriters_{0};
 
     // Audio-callback-owned state.
+    std::array<DeckLimiter, MAX_DECKS> deckLimiters_{
+            DeckLimiter(DeckLimiter::SAMPLE_RATE),
+            DeckLimiter(DeckLimiter::SAMPLE_RATE)
+    };
     std::array<float, MAX_DECKS> smoothedDeckGain_{0.7071f, 0.7071f};
     float smoothedMasterGain_{0.8f};
     float limiterEnvelope_{0.0f};

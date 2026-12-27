@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +53,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             WaveSyncTheme {
                 var limiterActive by remember { mutableStateOf(false) }
+                var limiterGainReductionA by remember { mutableFloatStateOf(0f) }
+                var limiterGainReductionB by remember { mutableFloatStateOf(0f) }
 
                 val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     Manifest.permission.READ_MEDIA_AUDIO
@@ -141,13 +144,18 @@ class MainActivity : ComponentActivity() {
                     while (isActive) {
                         val active = deckA.playbackState == PlaybackState.PLAYING ||
                             deckB.playbackState == PlaybackState.PLAYING
-                        val (frame, limiter) = withContext(Dispatchers.Default) {
+                        val (frame, limiter, reductions) = withContext(Dispatchers.Default) {
                             val spectrum = WaveSyncDeckManager.sampleMasterSpectrum(active)
                             val limited = deckA.isMasterLimiterActive()
-                            spectrum to limited
+                            val reductionA = deckA.consumeLimiterGainReductionDb()
+                            val reductionB = deckB.consumeLimiterGainReductionDb()
+                            Triple(spectrum, limited, reductionA to reductionB)
                         }
                         spectrumState.update(frame)
                         limiterActive = limiter
+                        val (reductionA, reductionB) = reductions
+                        limiterGainReductionA = reductionA
+                        limiterGainReductionB = reductionB
                         delay(33L)
                     }
                 }
@@ -205,7 +213,9 @@ class MainActivity : ComponentActivity() {
                     onResumeRecording = { WaveSyncDeckManager.resumeRecording() },
                     onStopRecording = { WaveSyncDeckManager.stopRecording() },
                     spectrumState = WaveSyncDeckManager.masterSpectrumState,
-                    limiterActive = limiterActive
+                    limiterActive = limiterActive,
+                    limiterGainReductionA = limiterGainReductionA,
+                    limiterGainReductionB = limiterGainReductionB
                 )
             }
         }

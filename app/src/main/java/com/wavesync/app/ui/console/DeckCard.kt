@@ -88,6 +88,7 @@ fun DeckCard(
     onTempoChange: (Float) -> Unit,
     onTempoReset: () -> Unit,
     onToggleSync: () -> Unit,
+    limiterGainReductionDb: Float,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -305,18 +306,60 @@ fun DeckCard(
             // 2. Waveform with playhead and tap/drag seek. The flexible
             // container is at least 48dp tall (the touch target) while the
             // waveform visual itself stays a ~40dp band inside it.
-            WaveformView(
-                peaks = deck.waveformData?.peaks,
-                positionMs = displayPosMs,
-                durationMs = durationMs,
-                accentColor = accentColor,
-                enabled = hasTrack && durationMs > 0L,
-                loading = deck.isWaveformLoading,
-                onSeek = { targetMs -> deck.seekTo(targetMs) },
+            // A per-deck safety limiter GR badge overlays the corner when
+            // active without changing the measured layout.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-            )
+            ) {
+                WaveformView(
+                    peaks = deck.waveformData?.peaks,
+                    positionMs = displayPosMs,
+                    durationMs = durationMs,
+                    accentColor = accentColor,
+                    enabled = hasTrack && durationMs > 0L,
+                    loading = deck.isWaveformLoading,
+                    onSeek = { targetMs -> deck.seekTo(targetMs) },
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (limiterGainReductionDb >= 0.05f) {
+                    val badgeShape = RoundedCornerShape(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 6.dp, top = 4.dp)
+                            .clip(badgeShape)
+                            .background(WaveSyncColors.Surface.copy(alpha = 0.9f))
+                            .border(
+                                1.dp,
+                                accentColor.copy(alpha = 0.6f),
+                                badgeShape
+                            )
+                            .semantics {
+                                contentDescription =
+                                    "${deck.label} limiter gain reduction " +
+                                    String.format(
+                                        Locale.US,
+                                        "%.1f decibels",
+                                        limiterGainReductionDb
+                                    )
+                            }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "−%.1f dB GR",
+                                limiterGainReductionDb
+                            ),
+                            style = MaterialTheme.typography.labelSmall.tabularDigits,
+                            color = accentColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
 
             // 3. Control band: tempo fader, circular jog, volume fader.
             Row(

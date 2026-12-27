@@ -280,4 +280,25 @@ class WaveformTest {
         assertEquals(0L, WaveformMath.clampSeek(-5L, 0L))
         assertEquals(50L, WaveformMath.clampSeek(50L, 0L))
     }
+
+    @Test
+    fun crossfaderDragStartsFromCurrentPosition() {
+        // Touch-down with no movement must leave the current balance intact.
+        assertEquals(0.5f, WaveformMath.draggedFraction(0.5f, 0f, 400f), 0.0001f)
+        assertEquals(0f, WaveformMath.draggedFraction(0f, 0f, 400f), 0.0001f)
+        assertEquals(1f, WaveformMath.draggedFraction(1f, 0f, 400f), 0.0001f)
+
+        // Drag delta is relative to the value at gesture start.
+        assertEquals(0.625f, WaveformMath.draggedFraction(0.5f, 50f, 400f), 0.0001f)
+        assertEquals(0.375f, WaveformMath.draggedFraction(0.5f, -50f, 400f), 0.0001f)
+        assertEquals(0.5f, WaveformMath.draggedFraction(0.25f, 100f, 400f), 0.0001f)
+
+        // Endpoints and invalid inputs are clamped safely.
+        assertEquals(1f, WaveformMath.draggedFraction(0.8f, 200f, 400f), 0.0001f)
+        assertEquals(0f, WaveformMath.draggedFraction(0.2f, -200f, 400f), 0.0001f)
+        assertEquals(0.25f, WaveformMath.draggedFraction(0.25f, 50f, 0f), 0.0001f)
+        assertEquals(0.25f, WaveformMath.draggedFraction(0.25f, Float.NaN, 400f), 0.0001f)
+        assertEquals(0.25f, WaveformMath.draggedFraction(0.25f, 50f, Float.NaN), 0.0001f)
+        assertEquals(0f, WaveformMath.draggedFraction(Float.NaN, 50f, 400f), 0.0001f)
+    }
 }

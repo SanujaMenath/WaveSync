@@ -41,6 +41,8 @@ fun ConsoleScreen(
     recorder: MixRecorder,
     spectrumState: MasterSpectrumState,
     limiterActive: Boolean,
+    limiterGainReductionA: Float,
+    limiterGainReductionB: Float,
     onPickTrackA: () -> Unit,
     onPickTrackB: () -> Unit,
     onStartRecording: () -> Unit,
@@ -109,6 +111,7 @@ fun ConsoleScreen(
                         WaveSyncDeckManager.updateSync()
                     },
                     onToggleSync = { WaveSyncDeckManager.toggleSync(deckA) },
+                    limiterGainReductionDb = limiterGainReductionA,
                     modifier = Modifier
                         .weight(ConsoleLayoutMath.DECK_WEIGHT)
                         .fillMaxHeight()
@@ -164,6 +167,7 @@ fun ConsoleScreen(
                         WaveSyncDeckManager.updateSync()
                     },
                     onToggleSync = { WaveSyncDeckManager.toggleSync(deckB) },
+                    limiterGainReductionDb = limiterGainReductionB,
                     modifier = Modifier
                         .weight(ConsoleLayoutMath.DECK_B_WEIGHT)
                         .fillMaxHeight()

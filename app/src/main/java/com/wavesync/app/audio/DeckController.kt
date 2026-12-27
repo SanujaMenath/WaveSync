@@ -149,6 +149,10 @@ class DeckController(
     var eqHighDb by mutableFloatStateOf(0.0f)
         private set
 
+    /** Five-band gain snapshot in EQ band order; read during composition. */
+    val eqGainsDb: List<Float>
+        get() = listOf(eqLowDb, eqLowMidDb, eqMidDb, eqHighMidDb, eqHighDb)
+
     var eqActivePresetId by mutableStateOf(EqPresets.FLAT_ID)
         private set
 
@@ -361,18 +365,6 @@ class DeckController(
         val result = eqState.deleteCustomPreset(presetId)
         if (result is EqPresetResult.Success) applyEqState(result.state, persist = true)
         return result
-    }
-
-    // Compatibility bridge used by the existing 3-control EQ overlay until
-    // Stage 3.4 replaces it with the full five-band panel.
-    fun updateEq(lowDb: Float = eqLowDb, midDb: Float = eqMidDb, highDb: Float = eqHighDb) {
-        updateEqBands(
-            lowDb = lowDb,
-            lowMidDb = eqLowMidDb,
-            midDb = midDb,
-            highMidDb = eqHighMidDb,
-            highDb = highDb
-        )
     }
 
     fun updateEqBands(
@@ -680,6 +672,8 @@ class DeckController(
     fun getMasterPeakLevel(): Float = engine.getMasterPeakLevel()
 
     fun isMasterLimiterActive(): Boolean = engine.isMasterLimiterActive()
+
+    fun consumeLimiterGainReductionDb(): Float = engine.consumeDeckLimiterReductionDb()
 
     fun readMasterSpectrumSamples(dest: FloatArray, maxSamples: Int): Int =
         engine.readMasterSpectrumSamples(dest, maxSamples)
