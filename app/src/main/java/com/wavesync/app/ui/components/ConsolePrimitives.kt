@@ -146,23 +146,45 @@ fun WaveSlider(
                 if (!enabled) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val startY = down.position.y
                     val pad = 8.dp.toPx()
                     val usable = (size.width - pad * 2f).coerceAtLeast(1f)
+                    val touchSlop = 6.dp.toPx()
                     fun emit(x: Float) {
                         val f = WaveformMath.fractionForX(x - pad, usable)
                         latestOnValueChange.value(range.start + f * span)
                     }
-                    emit(down.position.x)
-                    down.consume()
+
+                    var horizontalDrag = false
+                    var yieldedToScroll = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id }
                             ?: event.changes.firstOrNull()
                         if (change == null) break
-                        emit(change.position.x)
-                        val pressed = change.pressed
-                        change.consume()
-                        if (!pressed) break
+                        val dx = abs(change.position.x - startX)
+                        val dy = abs(change.position.y - startY)
+                        if (!horizontalDrag && dy > dx && dy > touchSlop) {
+                            // Vertical gesture belongs to the enclosing
+                            // verticalScroll; leave it unconsumed.
+                            yieldedToScroll = true
+                            break
+                        }
+                        if (!horizontalDrag && dx > touchSlop) {
+                            horizontalDrag = true
+                        }
+                        if (horizontalDrag) {
+                            emit(change.position.x)
+                            change.consume()
+                        }
+                        if (!change.pressed) {
+                            if (!horizontalDrag && !yieldedToScroll) {
+                                emit(down.position.x)
+                            }
+                            if (!yieldedToScroll) change.consume()
+                            break
+                        }
                     }
                 }
             }

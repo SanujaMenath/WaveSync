@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,8 +30,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -36,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wavesync.app.audio.DeckController
 import com.wavesync.app.audio.EffectParams
@@ -44,8 +55,16 @@ import com.wavesync.app.ui.components.ConsoleIconButton
 import com.wavesync.app.ui.components.WaveIcons
 import com.wavesync.app.ui.components.WaveSlider
 import com.wavesync.app.ui.theme.WaveSyncColors
+import com.wavesync.app.ui.theme.WaveSyncDimens
 import com.wavesync.app.ui.theme.tabularDigits
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+private enum class EqFxTab(val label: String) {
+    EQ("EQ"),
+    EFFECTS("EFFECTS")
+}
 
 /**
  * EQ & effects panel for one deck. Rendered as an in-tree overlay above the
@@ -61,6 +80,7 @@ fun DeckEffectsOverlay(
     isDeckA: Boolean,
     onDismiss: () -> Unit
 ) {
+    var activeTab by rememberSaveable { mutableStateOf(EqFxTab.EQ) }
     val panelShape = RoundedCornerShape(16.dp)
     Box(
         modifier = Modifier
@@ -87,8 +107,13 @@ fun DeckEffectsOverlay(
                 EffectsPanelHeader(
                     isDeckA = isDeckA,
                     accentColor = accentColor,
-                    onResetEq = { deck.resetEq() },
-                    onResetFx = { deck.resetEffects() },
+                    activeTab = activeTab,
+                    onTabChange = { activeTab = it },
+                    onReset = if (activeTab == EqFxTab.EQ) {
+                        { deck.resetEq() }
+                    } else {
+                        { deck.resetEffects() }
+                    },
                     onDismiss = onDismiss
                 )
 
@@ -104,43 +129,22 @@ fun DeckEffectsOverlay(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    val sideBySide = maxWidth >= 840.dp
-                    val scrollPadding = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
-
-                    if (sideBySide) {
-                        Row(
-                            modifier = scrollPadding,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1.35f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                DeckEqPanel(deck, accentColor)
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                EffectsSections(deck, accentColor, columns = 2)
-                            }
-                        }
-                    } else {
-                        val columns = when {
-                            maxWidth >= 540.dp -> 4
-                            maxWidth >= 400.dp -> 2
-                            else -> 1
-                        }
-                        Column(
-                            modifier = scrollPadding,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    val panelWidth = maxWidth
+                    when (activeTab) {
+                        EqFxTab.EQ -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(8.dp)
                         ) {
                             DeckEqPanel(deck, accentColor)
-                            EffectsSections(deck, accentColor, columns)
                         }
+
+                        EqFxTab.EFFECTS -> EffectsTabContent(
+                            deck = deck,
+                            accentColor = accentColor,
+                            panelWidth = panelWidth
+                        )
                     }
                 }
             }
@@ -149,19 +153,121 @@ fun DeckEffectsOverlay(
 }
 
 @Composable
+private fun EffectsTabContent(
+    deck: DeckController,
+    accentColor: Color,
+    panelWidth: Dp
+) {
+    if (panelWidth >= 720.dp) {
+        // Wide landscape: complete 2x2 effect card grid.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(8.dp)
+        ) {
+            EffectsGrid2x2(deck, accentColor)
+        }
+    } else {
+        // Narrower landscape: two swipeable pages of effect card pairs.
+        val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+        val scope = rememberCoroutineScope()
+        Column(modifier = Modifier.fillMaxSize()) {
+            EffectsPagerBar(pagerState, accentColor, scope)
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                pageSpacing = 8.dp
+            ) { page ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (page == 0) {
+                        FilterSection(deck, accentColor)
+                        EchoSection(deck, accentColor)
+                    } else {
+                        ReverbSection(deck, accentColor)
+                        FlangerSection(deck, accentColor)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EffectsPagerBar(
+    pagerState: PagerState,
+    accentColor: Color,
+    scope: CoroutineScope
+) {
+    val pageTitles = listOf("FILTER · ECHO", "REVERB · FLANGER")
+    val currentPage = pagerState.currentPage.coerceIn(0, 1)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ConsoleIconButton(
+            icon = WaveIcons.SkipBack,
+            contentDescription = "Previous effects page",
+            onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+            enabled = currentPage == 1,
+            iconTint = accentColor,
+            buttonSize = WaveSyncDimens.MinTouchTarget,
+            iconSize = 18.dp
+        )
+        Text(
+            text = "${currentPage + 1}/2 · ${pageTitles[currentPage]}",
+            style = MaterialTheme.typography.labelSmall,
+            color = WaveSyncColors.TextSecondary,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        ConsoleIconButton(
+            icon = WaveIcons.SkipForward,
+            contentDescription = "Next effects page",
+            onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+            enabled = currentPage == 0,
+            iconTint = accentColor,
+            buttonSize = WaveSyncDimens.MinTouchTarget,
+            iconSize = 18.dp
+        )
+    }
+}
+
+@Composable
 private fun EffectsPanelHeader(
     isDeckA: Boolean,
     accentColor: Color,
-    onResetEq: () -> Unit,
-    onResetFx: () -> Unit,
+    activeTab: EqFxTab,
+    onTabChange: (EqFxTab) -> Unit,
+    onReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val deckLabel = if (isDeckA) "Deck A" else "Deck B"
+    val resetLabel = if (activeTab == EqFxTab.EQ) "RESET EQ" else "RESET EFFECTS"
+    val resetDescription = if (activeTab == EqFxTab.EQ) {
+        "Reset EQ for $deckLabel"
+    } else {
+        "Reset effects for $deckLabel"
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        val narrow = maxWidth < 440.dp
+        val narrow = maxWidth < 560.dp
         if (narrow) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -174,17 +280,15 @@ private fun EffectsPanelHeader(
                 ) {
                     DeckBadge(isDeckA, accentColor)
                     PanelTitle(isDeckA, accentColor, Modifier.weight(1f))
+                    PanelTextButton(resetLabel, resetDescription, accentColor, onReset)
                     CloseButton(onDismiss)
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    PanelTextButton("RESET EQ", accentColor, onResetEq)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    PanelTextButton("RESET EFFECTS", accentColor, onResetFx)
-                }
+                PanelTabs(
+                    activeTab = activeTab,
+                    onTabChange = onTabChange,
+                    accentColor = accentColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         } else {
             Row(
@@ -194,8 +298,13 @@ private fun EffectsPanelHeader(
             ) {
                 DeckBadge(isDeckA, accentColor)
                 PanelTitle(isDeckA, accentColor, Modifier.weight(1f))
-                PanelTextButton("RESET EQ", accentColor, onResetEq)
-                PanelTextButton("RESET EFFECTS", accentColor, onResetFx)
+                PanelTabs(
+                    activeTab = activeTab,
+                    onTabChange = onTabChange,
+                    accentColor = accentColor,
+                    modifier = Modifier.width(224.dp)
+                )
+                PanelTextButton(resetLabel, resetDescription, accentColor, onReset)
                 CloseButton(onDismiss)
             }
         }
@@ -203,19 +312,46 @@ private fun EffectsPanelHeader(
 }
 
 @Composable
+private fun PanelTabs(
+    activeTab: EqFxTab,
+    onTabChange: (EqFxTab) -> Unit,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.height(WaveSyncDimens.MinTouchTarget),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (tab in EqFxTab.values()) {
+            ConsoleChip(
+                label = tab.label,
+                selected = activeTab == tab,
+                onClick = { onTabChange(tab) },
+                accentColor = accentColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics {
+                        contentDescription = "Show ${tab.label.lowercase(Locale.US)} tab"
+                    }
+            )
+        }
+    }
+}
+
+@Composable
 private fun DeckBadge(isDeckA: Boolean, accentColor: Color) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
-            .size(30.dp)
+            .size(36.dp)
             .clip(shape)
             .background(accentColor.copy(alpha = 0.16f))
-            .border(1.dp, accentColor.copy(alpha = 0.45f), shape),
+            .border(1.dp, accentColor.copy(alpha = 0.5f), shape),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = if (isDeckA) "A" else "B",
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium,
             color = accentColor
         )
     }
@@ -253,7 +389,7 @@ private fun CloseButton(onDismiss: () -> Unit) {
         containerColor = WaveSyncColors.Elevated,
         borderColor = WaveSyncColors.Border,
         iconTint = WaveSyncColors.PrimaryText,
-        buttonSize = 48.dp,
+        buttonSize = WaveSyncDimens.MinTouchTarget,
         iconSize = 20.dp
     )
 }
@@ -261,17 +397,19 @@ private fun CloseButton(onDismiss: () -> Unit) {
 @Composable
 private fun PanelTextButton(
     label: String,
+    description: String,
     accentColor: Color,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
-            .height(48.dp)
+            .height(WaveSyncDimens.MinTouchTarget)
             .clip(shape)
             .background(WaveSyncColors.Elevated)
             .border(1.dp, WaveSyncColors.Border, shape)
             .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description }
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -286,6 +424,7 @@ private fun PanelTextButton(
 
 @Composable
 private fun SectionCard(
+    enabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
@@ -294,7 +433,12 @@ private fun SectionCard(
             .fillMaxWidth()
             .clip(shape)
             .background(WaveSyncColors.Elevated)
-            .border(1.dp, WaveSyncColors.Border, shape)
+            .border(
+                1.dp,
+                if (enabled) WaveSyncColors.Border else WaveSyncColors.Border.copy(alpha = 0.6f),
+                shape
+            )
+            .alpha(if (enabled) 1f else 0.62f)
             .padding(7.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
         content = content
@@ -302,70 +446,27 @@ private fun SectionCard(
 }
 
 @Composable
-private fun EffectsSections(
+private fun EffectsGrid2x2(
     deck: DeckController,
-    accentColor: Color,
-    columns: Int
+    accentColor: Color
 ) {
-    when (columns) {
-        4 -> Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterSection(deck, accentColor)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EchoSection(deck, accentColor)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReverbSection(deck, accentColor)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FlangerSection(deck, accentColor)
-            }
-        }
-
-        2 -> Row(
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterSection(deck, accentColor)
-                EchoSection(deck, accentColor)
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReverbSection(deck, accentColor)
-                FlangerSection(deck, accentColor)
-            }
+            Box(modifier = Modifier.weight(1f)) { FilterSection(deck, accentColor) }
+            Box(modifier = Modifier.weight(1f)) { EchoSection(deck, accentColor) }
         }
-
-        else -> Column(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterSection(deck, accentColor)
-            EchoSection(deck, accentColor)
-            ReverbSection(deck, accentColor)
-            FlangerSection(deck, accentColor)
+            Box(modifier = Modifier.weight(1f)) { ReverbSection(deck, accentColor) }
+            Box(modifier = Modifier.weight(1f)) { FlangerSection(deck, accentColor) }
         }
     }
 }
@@ -375,7 +476,7 @@ private fun FilterSection(
     deck: DeckController,
     accentColor: Color
 ) {
-    SectionCard {
+    SectionCard(enabled = deck.filterEnabled) {
         EffectToggleHeader(
             title = "FILTER",
             subtitle = if (deck.filterMode == 0) "LOW-PASS" else "HIGH-PASS",
@@ -424,7 +525,7 @@ private fun EchoSection(
     deck: DeckController,
     accentColor: Color
 ) {
-    SectionCard {
+    SectionCard(enabled = deck.echoEnabled) {
         EffectToggleHeader(
             title = "ECHO",
             subtitle = "DELAY · FEEDBACK · MIX",
@@ -464,7 +565,7 @@ private fun ReverbSection(
     deck: DeckController,
     accentColor: Color
 ) {
-    SectionCard {
+    SectionCard(enabled = deck.reverbEnabled) {
         EffectToggleHeader(
             title = "REVERB",
             subtitle = "ROOM · DECAY · MIX",
@@ -504,7 +605,7 @@ private fun FlangerSection(
     deck: DeckController,
     accentColor: Color
 ) {
-    SectionCard {
+    SectionCard(enabled = deck.flangerEnabled) {
         EffectToggleHeader(
             title = "FLANGER",
             subtitle = "RATE · DEPTH · MIX",
@@ -547,46 +648,50 @@ private fun EffectToggleHeader(
     accentColor: Color,
     onToggle: (Boolean) -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (enabled) accentColor else WaveSyncColors.Border)
-        )
-        Column(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (enabled) accentColor else WaveSyncColors.Border)
+            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 color = if (enabled) accentColor else WaveSyncColors.TextPrimary,
-                maxLines = 1
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = WaveSyncColors.TextSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.semantics {
+                    contentDescription = "${if (enabled) "Disable" else "Enable"} $title"
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = WaveSyncColors.Background,
+                    checkedTrackColor = accentColor,
+                    checkedBorderColor = accentColor,
+                    uncheckedThumbColor = WaveSyncColors.TextSecondary,
+                    uncheckedTrackColor = WaveSyncColors.Surface,
+                    uncheckedBorderColor = WaveSyncColors.Border
+                )
             )
         }
-        Switch(
-            checked = enabled,
-            onCheckedChange = onToggle,
-            modifier = Modifier.semantics {
-                contentDescription = "${if (enabled) "Disable" else "Enable"} $title"
-            },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = WaveSyncColors.Background,
-                checkedTrackColor = accentColor,
-                checkedBorderColor = accentColor,
-                uncheckedThumbColor = WaveSyncColors.TextSecondary,
-                uncheckedTrackColor = WaveSyncColors.Surface,
-                uncheckedBorderColor = WaveSyncColors.Border
-            )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = WaveSyncColors.TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Visible
         )
     }
 }
@@ -610,7 +715,7 @@ private fun FxSliderRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = WaveSyncColors.TextSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                overflow = TextOverflow.Visible,
                 modifier = Modifier.weight(1f)
             )
             Text(

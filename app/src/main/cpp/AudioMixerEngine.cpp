@@ -1059,6 +1059,7 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
     float blockPeak = 0.0f;
     bool blockLimited = false;
     std::array<float, MAX_DECKS> deckBlockGr{};
+    std::array<bool, MAX_DECKS> deckActive{};
 
     while (frameOffset < totalFrames) {
         const size_t chunkFrames =
@@ -1085,6 +1086,8 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
             if (readCount == 0) {
                 continue;
             }
+
+            deckActive[d] = true;
 
             const float targetGain =
                     deck->getVolume() * crossGains[d];
@@ -1183,6 +1186,14 @@ oboe::DataCallbackResult AudioMixerEngine::onAudioReady(
     }
 
     for (size_t d = 0; d < MAX_DECKS; ++d) {
+        if (!deckActive[d]) {
+            // Clear stale telemetry once a deck pauses or stops feeding.
+            deckGainReductionDb_[d].store(
+                    0.0f,
+                    std::memory_order_release
+            );
+            continue;
+        }
         float previousGr = deckGainReductionDb_[d].load(
                 std::memory_order_relaxed
         );
